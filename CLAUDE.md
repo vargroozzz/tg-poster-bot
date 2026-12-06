@@ -226,6 +226,11 @@ When the reply is made, the owner picks its slot:
 - **⏭ Next available slot**: a slot of its own in its channel, never before its parent
   (`notBefore`).
 
+A parent that already went out (or failed) has no slot to share: the slot step is skipped and
+the reply takes its own slot (`offersSameSlot`, `src/bot/keyboards/reply-slot.keyboard.ts`).
+❝ Add quoted reply is offered only when the parent has text to quote (`quoteBlocker`,
+`src/core/posting/reply-quote.ts`).
+
 Deleting a post with same-slot replies asks "keep them" (the default) or "delete them too".
 - A kept reply takes the freed slot: the first one in the post's channel, or else the first
   one takes the next free slot in its own channel. It answers what the deleted post answered.
@@ -291,8 +296,11 @@ message kind, sent with `sendRichMessage`; captions can't hold them. The bot use
 4. Bot checks source (only for forwarded messages):
    - If GREEN-LISTED → Auto-forward immediately (skip to step 9)
    - If RED-LISTED → Auto-transform (skip to step 6, no Transform/Forward choice)
+   - If a POLL or a forwarded THREAD → Forward only (skip to step 9); for a thread,
+     Quick post/Transform would publish only its first message (`forwardOnly`)
    - Otherwise (or non-forwarded) → Show Transform/Forward buttons (step 5)
-5. User selects Transform or Forward:
+5. User selects Transform or Forward (no Transform for content that can't hold a caption —
+   sticker, dice, video note, contact, location, venue — see `holdsText`):
    - FORWARD → Skip to step 9 (uses forwardMessage, no modifications)
    - TRANSFORM → Continue to step 6
 6. Show the text choice step — one tap picks the post's text: the original (Keep / Wrap in
