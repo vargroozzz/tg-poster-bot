@@ -1,5 +1,5 @@
-import { Api } from 'grammy';
-import type { InputRichBlock } from 'grammy/types';
+import { Api, GrammyError } from 'grammy';
+import type { InputRichBlock, Message } from 'grammy/types';
 import type {
   MessageContent,
   MediaGroupItem,
@@ -39,6 +39,23 @@ export const supportsTextAbove = (content: MessageContent): boolean =>
   !!('text' in content && content.text) &&
   (ABOVE_CAPABLE.includes(content.type) ||
     (content.type === 'media_group' && ABOVE_CAPABLE.includes(content.mediaGroup[0]?.type)));
+
+// sendSticker, sendDice, sendVideoNote, sendContact, sendLocation, sendVenue and sendPoll take
+// no caption: text or attribution added to these is dropped.
+const CAPTIONLESS: ReadonlyArray<MessageContent['type']> = ['video_note', 'sticker', 'dice', 'contact', 'location', 'venue', 'poll'];
+
+/** Whether this content can carry text at all, so a text or credit choice can show. */
+export const holdsText = (type: MessageContent['type']): boolean => !CAPTIONLESS.includes(type);
+
+// Telegram caps a bot's caption at 1024 characters and a text message at 4096, counted after
+// entity parsing, so attribution and custom text count too (Bot API, sendPhoto/sendMessage).
+const TOO_LONG = /caption is too long|message is too long|MEDIA_CAPTION_TOO_LONG|MESSAGE_TOO_LONG/i;
+
+/** Whether Telegram refused a send because its text is over the limit. */
+export const isTextTooLong = (error: unknown): boolean => error instanceof GrammyError && TOO_LONG.test(error.description);
+
+/** holdsText for a source message: each caption-less type is also the field naming it. */
+export const messageHoldsText = (message: Message): boolean => !CAPTIONLESS.some((field) => field in message);
 
 /**
  * Whether this send goes out as a rich message. A rich source always does. So does text placed

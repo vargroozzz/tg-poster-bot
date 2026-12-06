@@ -27,6 +27,7 @@ import {
 } from './callbacks/shared.js';
 import { startPublishedReply } from './callbacks/reply.js';
 import { createForwardActionKeyboard } from '../keyboards/forward-action.keyboard.js';
+import { messageHoldsText } from '../../core/sending/media-sender.service.js';
 import { transition } from '../../core/session/session-state-machine.js';
 import { publishedReplyTarget } from '../../core/session/preview-route.js';
 
@@ -104,14 +105,25 @@ export async function promptReplyAction(
   onControl: boolean,
   show: (text: string, other: { reply_markup: InlineKeyboardMarkup; parse_mode: 'HTML' }) => Promise<unknown>
 ): Promise<void> {
-  if (originalMessage && extractMessageContent(originalMessage)?.type === 'poll') {
+  const poll = originalMessage?.poll;
+  // A reply poll is posted with copyMessage, and "a quiz poll can be copied only if the value
+  // of the field correct_option_ids is known to the bot" (Bot API, copyMessage).
+  if (poll?.type === 'quiz' && poll.correct_option_ids === undefined) {
+    await getSessionService().complete(sessionId);
+    await ctx.reply(
+      "❌ This quiz can't be posted as a reply: Telegram only lets a bot copy a quiz whose answer it knows. " +
+        'Send it as a post of its own instead.'
+    );
+    return;
+  }
+  if (poll) {
     await getSessionService().update(sessionId, { selectedAction: 'forward' });
     await showPreview(ctx, sessionId, onControl);
     return;
   }
 
   await show(actionPrompt('reply'), {
-    reply_markup: createForwardActionKeyboard(undefined, true),
+    reply_markup: createForwardActionKeyboard(undefined, true, !originalMessage || messageHoldsText(originalMessage)),
     parse_mode: 'HTML',
   });
 }

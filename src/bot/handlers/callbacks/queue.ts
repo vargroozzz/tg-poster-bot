@@ -34,6 +34,8 @@ import { flowCallbacks } from '../../keyboards/flow-callbacks.js';
 import type { TextHandling } from '../../../types/message.types.js';
 import { formatSlotTime } from '../../../utils/time-slots.js';
 import { editEntryBlocker } from './edit-entry.js';
+import { quoteBlocker } from '../../../core/posting/reply-quote.js';
+import { holdsText } from '../../../core/sending/media-sender.service.js';
 import {
   type QueuePreviewState,
   saveQueuePreview,
@@ -263,7 +265,10 @@ export function registerQueue(): void {
       if (!userId || !controlMessageId) return;
 
       if (choice === DELETE_CANCEL) {
-        await ctx.editMessageReplyMarkup({ reply_markup: createQueuePreviewActionKeyboard(postId) });
+        const post = await new ScheduledPostRepository().findById(postId);
+        await ctx.editMessageReplyMarkup({
+          reply_markup: createQueuePreviewActionKeyboard(postId, !post || !quoteBlocker(post)),
+        });
         return;
       }
       // The whole same-slot subtree: deleting with them deletes the replies to them too.
@@ -410,21 +415,25 @@ export function registerQueue(): void {
         selectedChannel: channelId,
       });
 
-      // A reply can't be forwarded, so a green-listed one goes through the action choice.
-      if (rawContent.type === 'poll' || (isGreenListed && !session.isReply)) {
+      // A reply can't be forwarded, so a green-listed one goes through the action choice. A
+      // thread can only be forwarded: Quick post/Transform would send its first message only.
+      const isThread = (session.editingOriginalForward?.replyChainMessageIds?.length ?? 0) > 1;
+      if (rawContent.type === 'poll' || isThread || (isGreenListed && !session.isReply)) {
         await sessionSvc.updateState(sessionId, SessionState.PREVIEW, { selectedAction: 'forward' });
         await showEditPreview(ctx, sessionId);
         return;
       }
 
-      if (isRedListed) {
+      // Content without a caption has no text step to auto-transform into.
+      const canHoldText = holdsText(rawContent.type);
+      if (isRedListed && canHoldText) {
         await sessionSvc.updateState(sessionId, SessionState.TEXT_HANDLING, { selectedAction: 'transform' });
         await showEditTextChoiceStep(ctx, sessionId);
         return;
       }
 
       await ctx.editMessageText(actionPrompt(session.isReply ? 'reply' : 'message'), {
-        reply_markup: createForwardActionKeyboard(flowCallbacks('edit', sessionId), session.isReply),
+        reply_markup: createForwardActionKeyboard(flowCallbacks('edit', sessionId), session.isReply, canHoldText),
         parse_mode: 'HTML',
       });
     } catch (error) {

@@ -185,6 +185,10 @@ export const POSTED = 'posted' as const;
 export const FAILED = 'failed' as const;
 export const QUEUED_STATUSES = ['pending', WAITING_PARENT] as const;
 
+/** Whether the post is still in the queue: not yet published, failed or gone. */
+export const isQueued = (post: Pick<IScheduledPost, 'status'>): boolean =>
+  QUEUED_STATUSES.some((s) => s === post.status);
+
 // Compound unique index to prevent double-booking a slot. Same-slot replies hold none, so
 // they're left out (a partial filter can only match on equality, hence sameSlot: false
 // stored on every slot holder — migration 003 backfilled the older ones).

@@ -9,13 +9,14 @@ import {
   DELETE_CANCEL,
 } from '../../shared/constants/queue-callbacks.js';
 
-export function createQueuePreviewActionKeyboard(postId: string): InlineKeyboard {
-  return new InlineKeyboard()
+// `quotable`: whether the post has text a reply can quote (see quoteBlocker).
+export function createQueuePreviewActionKeyboard(postId: string, quotable = true): InlineKeyboard {
+  const keyboard = new InlineKeyboard()
     .text('✏️ Edit', editPostCallback(postId))
     .text('🗑 Delete post', queueDeleteCallback(postId))
     .row()
-    .text('💬 Add reply', replyCallback(REPLY_FROM_QUEUE, postId))
-    .text('❝ Add quoted reply', replyCallback(REPLY_FROM_QUEUE, postId, true))
+    .text('💬 Add reply', replyCallback(REPLY_FROM_QUEUE, postId));
+  return (quotable ? keyboard.text('❝ Add quoted reply', replyCallback(REPLY_FROM_QUEUE, postId, true)) : keyboard)
     .row()
     .text('⬅ Back to queue', QUEUE_BACK);
 }

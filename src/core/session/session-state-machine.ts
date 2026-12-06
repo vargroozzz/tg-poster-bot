@@ -44,7 +44,7 @@ const TRANSITIONS: readonly EdgeDefinition[] = [
   // ── CHANNEL_SELECT ──────────────────────────────────────────────────────────
   edge({
     from: SessionState.CHANNEL_SELECT, on: 'CHANNEL_SELECTED',
-    when: e => e.isGreenListed || e.isPoll,
+    when: e => e.isGreenListed || e.forwardOnly,
     to: () => SessionState.PREVIEW,
     updates: e => ({ selectedChannel: e.channelId, selectedAction: 'forward' }),
   }),

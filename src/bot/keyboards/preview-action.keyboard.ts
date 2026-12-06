@@ -94,12 +94,15 @@ export function createProposalPreviewKeyboard(
   return { inline_keyboard: rows };
 }
 
-export function createAddReplyKeyboard(postId: string): InlineKeyboardMarkup {
+// `quotable`: whether the post has text a reply can quote (see quoteBlocker).
+export function createAddReplyKeyboard(postId: string, quotable = true): InlineKeyboardMarkup {
   return {
     inline_keyboard: [
       [
         { text: '💬 Add a reply', callback_data: replyCallback(REPLY_FROM_CONFIRMATION, postId) },
-        { text: '❝ Add quoted reply', callback_data: replyCallback(REPLY_FROM_CONFIRMATION, postId, true) },
+        ...(quotable
+          ? [{ text: '❝ Add quoted reply', callback_data: replyCallback(REPLY_FROM_CONFIRMATION, postId, true) }]
+          : []),
       ],
       [{ text: '✏️ Edit', callback_data: editPostCallback(postId) }],
     ],

@@ -11,7 +11,7 @@ export enum SessionState {
 }
 
 export type FlowEvent =
-  | Readonly<{ type: 'CHANNEL_SELECTED'; channelId: string; isGreenListed: boolean; isPoll: boolean }>
+  | Readonly<{ type: 'CHANNEL_SELECTED'; channelId: string; isGreenListed: boolean; forwardOnly: boolean }>
   | Readonly<{
       type: 'ACTION_SELECTED';
       action: 'transform' | 'forward' | 'quick';

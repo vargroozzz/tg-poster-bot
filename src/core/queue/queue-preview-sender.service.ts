@@ -4,6 +4,7 @@ import { MediaSenderService } from '../sending/media-sender.service.js';
 import { withSpoilers } from '../sending/spoilers.js';
 import { createQueuePreviewActionKeyboard } from '../../bot/keyboards/queue-preview-action.keyboard.js';
 import { logger } from '../../utils/logger.js';
+import { quoteBlocker } from '../posting/reply-quote.js';
 
 export class QueuePreviewSenderService {
   private mediaSender: MediaSenderService;
@@ -53,7 +54,7 @@ export class QueuePreviewSenderService {
       previewMessageIds.push(...(await this.mediaSender.sendAll(userId, content, undefined, post.textAbove)));
     }
 
-    const keyboard = createQueuePreviewActionKeyboard(post._id.toString());
+    const keyboard = createQueuePreviewActionKeyboard(post._id.toString(), !quoteBlocker(post));
     const controlMsg = await this.api.sendMessage(userId, 'Previewing scheduled post:', {
       reply_markup: keyboard,
     });

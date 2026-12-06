@@ -1,5 +1,5 @@
 // src/bot/handlers/callbacks/edit-entry.ts
-import { QUEUED_STATUSES, WAITING_PARENT, FAILED, slotOf, type IScheduledPost } from '../../../database/models/scheduled-post.model.js';
+import { isQueued, WAITING_PARENT, FAILED, slotOf, type IScheduledPost } from '../../../database/models/scheduled-post.model.js';
 
 /**
  * What a reply keeps when an edit moves it to another channel: the published message it
@@ -29,7 +29,7 @@ export const editEntryBlocker = (
   post.status === 'posted'
     ? '❌ Post already published'
     : // A failed one too: /failed edits it, and ✅ Schedule puts it back in the queue.
-      post.status !== FAILED && !QUEUED_STATUSES.some((s) => s === post.status)
+      post.status !== FAILED && !isQueued(post)
       ? '❌ Post is no longer queued'
       : channelCount === 0
         ? '⚠️ No posting channels configured. Use /addchannel first.'

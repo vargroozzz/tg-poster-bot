@@ -22,6 +22,7 @@ import { createForwardActionKeyboard } from '../../keyboards/forward-action.keyb
 import { createTextChoiceKeyboard } from '../../keyboards/text-handling.keyboard.js';
 import { flowCallbacks, type FlowCallbacks } from '../../keyboards/flow-callbacks.js';
 import { entitiesToHtml } from '../../../utils/entities-to-html.js';
+import { isTextTooLong, messageHoldsText } from '../../../core/sending/media-sender.service.js';
 
 export async function resolveKnownNicknameUserId(forwardInfo: ForwardInfo): Promise<number | undefined> {
   const { fromUserId } = forwardInfo;
@@ -98,9 +99,10 @@ export async function editNicknameKeyboard(sessionId: string): Promise<InlineKey
 type StepRenderer = (ctx: Context, sessionId: string) => Promise<void>;
 
 const STEP_RENDERERS: Record<FlowStep['type'], StepRenderer> = {
-  show_action_select: async ctx => {
+  show_action_select: async (ctx, sessionId) => {
+    const source = (await getSessionService().findById(sessionId))?.originalMessage;
     await ctx.editMessageText(actionPrompt(), {
-      reply_markup: createForwardActionKeyboard(),
+      reply_markup: createForwardActionKeyboard(undefined, false, !source || messageHoldsText(source)),
       parse_mode: 'HTML',
     });
   },
@@ -175,6 +177,15 @@ export async function showPreview(ctx: Context, sessionKey: string, deleteContro
     logger.debug(`Preview shown for session ${sessionKey}`);
   } catch (error) {
     logger.error('Error showing preview:', error);
+    // Over Telegram's text limit: back to the text step, where a shorter or no text fixes it.
+    if (deleteControl && isTextTooLong(error)) {
+      await getSessionService().updateState(sessionKey, SessionState.TEXT_HANDLING, {});
+      await ctx.editMessageText(
+        `⚠️ This text is too long for Telegram (1024 characters with media, 4096 without, credit included).\n\n${TEXT_CHOICE_PROMPT}`,
+        { reply_markup: await textChoiceKeyboardFor(sessionKey) }
+      );
+      return;
+    }
     const failed = 'Preview generation failed. Please try again.';
     // Without a control message (a poll reply goes straight to the preview) there is nothing to edit.
     await (deleteControl ? ctx.editMessageText(failed) : ctx.reply(failed));

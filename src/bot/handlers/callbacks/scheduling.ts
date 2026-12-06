@@ -1,18 +1,19 @@
 // src/bot/handlers/callbacks/scheduling.ts
 import { Context } from 'grammy';
-import type { Message } from 'grammy/types';
+import type { InlineKeyboardMarkup, Message } from 'grammy/types';
+import { quoteBlocker } from '../../../core/posting/reply-quote.js';
 import { bot } from '../../bot.js';
 import { parseForwardInfo } from '../../../utils/message-parser.js';
 import { transformerService } from '../../../services/transformer.service.js';
 import { extractMessageContent, promptReplyAction } from '../forward.handler.js';
 import { createChannelSelectKeyboard } from '../../keyboards/channel-select.keyboard.js';
 import { flowCallbacks } from '../../keyboards/flow-callbacks.js';
-import { createReplySlotKeyboard } from '../../keyboards/reply-slot.keyboard.js';
+import { createReplySlotKeyboard, offersSameSlot } from '../../keyboards/reply-slot.keyboard.js';
 import {
   createAddReplyKeyboard,
   createProposalPreviewKeyboard,
 } from '../../keyboards/preview-action.keyboard.js';
-import { QUEUED_STATUSES, slotOf } from '../../../database/models/scheduled-post.model.js';
+import { isQueued, slotOf } from '../../../database/models/scheduled-post.model.js';
 import type { MessageContent } from '../../../types/message.types.js';
 import { nextSpoilers, spoilerSlots, withSpoilers } from '../../../core/sending/spoilers.js';
 import { sendsAsRich } from '../../../core/sending/media-sender.service.js';
@@ -63,6 +64,12 @@ import { editEntryBlocker, movedReplyFields } from './edit-entry.js';
 
 const postScheduler = new PostSchedulerService();
 const queueService = new QueueService();
+
+// The confirmation's reply buttons, offering a quoted reply only when the stored post has text to quote.
+async function addReplyKeyboard(postId: string): Promise<InlineKeyboardMarkup> {
+  const post = await new ScheduledPostRepository().findById(postId);
+  return createAddReplyKeyboard(postId, !post || !quoteBlocker(post));
+}
 
 async function getPendingForward(userId: number, messageId: number): Promise<ISession | undefined> {
   const sessionSvc = getSessionService();
@@ -304,7 +311,7 @@ async function confirmEdit(c: Confirm, route: ScheduleRoute): Promise<void> {
 
     await ctx.reply(
       `✅ Post updated!\nTarget: ${await channelLabelById(editingOriginalChannelId)}\nScheduled for: ${formatSlotTime(scheduledTime)}`,
-      { reply_markup: createAddReplyKeyboard(editingPostId) }
+      { reply_markup: await addReplyKeyboard(editingPostId) }
     );
   } else {
     // Replies to this post point at the post being replaced, so carry them to its successor below.
@@ -357,7 +364,7 @@ async function confirmEdit(c: Confirm, route: ScheduleRoute): Promise<void> {
 
     await ctx.reply(
       `✅ Moved to ${await channelLabelById(newChannelId)}\nScheduled for: ${formatSlotTime(movedTime)}`,
-      { reply_markup: createAddReplyKeyboard(movedPostId) }
+      { reply_markup: await addReplyKeyboard(movedPostId) }
     );
   }
 
@@ -412,7 +419,7 @@ async function confirmReply(c: Confirm, route: ScheduleRoute): Promise<void> {
   // Together rides on the parent's slot and holds none; separated takes a slot of its own,
   // never before the parent goes out.
   const together = route === 'reply-together';
-  if (together && !(parentPost && QUEUED_STATUSES.some((s) => s === parentPost.status))) {
+  if (together && !(parentPost && isQueued(parentPost))) {
     await finalizePreview(c);
     await ctx.reply('⚠️ Parent post was already published — reply could not be scheduled with it.');
     return;
@@ -460,7 +467,7 @@ async function confirmReply(c: Confirm, route: ScheduleRoute): Promise<void> {
       : together
         ? `↩️ Reply scheduled with the parent post at ${formatSlotTime(replySlotTime)}`
         : `↩️ Reply scheduled for ${formatSlotTime(replySlotTime)}`,
-    { reply_markup: createAddReplyKeyboard(replyPostId) }
+    { reply_markup: await addReplyKeyboard(replyPostId) }
   );
   logger.info(`${together ? 'Same-slot' : 'Separated'} reply scheduled at ${formatSlotTime(replySlotTime)}, post ${replyPostId}`);
 }
@@ -589,7 +596,7 @@ async function confirmNew(c: Confirm): Promise<void> {
 
   await ctx.reply(
     `Post scheduled!\nTarget: ${await channelLabelById(selectedChannel)}\nScheduled for: ${formatSlotTime(scheduledTime)}`,
-    { reply_markup: createAddReplyKeyboard(postId) }
+    { reply_markup: await addReplyKeyboard(postId) }
   );
 
   logger.info(`Post scheduled from preview for session ${sessionKey}`);
@@ -632,8 +639,16 @@ export function registerScheduling(): void {
         return null;
       }
 
-      // Reply sessions: advance to REPLY_SLOT_CHOICE and show slot keyboard
+      // Reply sessions: advance to REPLY_SLOT_CHOICE and show slot keyboard, unless the parent
+      // already went out: it has no slot left to share, so the reply takes its own.
       if (session.isReply) {
+        const parent = session.replyParentPostId
+          ? await new ScheduledPostRepository().findById(session.replyParentPostId)
+          : null;
+        if (!offersSameSlot(parent)) {
+          await toReplyAction(ctx, session, { replyMode: 'separated', selectedChannel: selectedChannelId });
+          return null;
+        }
         await getSessionService().updateState(session._id.toString(), SessionState.REPLY_SLOT_CHOICE, {
           selectedChannel: selectedChannelId,
         });
@@ -644,9 +659,12 @@ export function registerScheduling(): void {
       }
 
       const shouldAutoForward = await transformerService.shouldAutoForward(parseForwardInfo(originalMessage));
-      const isPoll = extractMessageContent(originalMessage)?.type === 'poll';
+      // A poll can't be transformed, and a thread's Quick post/Transform would send its first
+      // message only: both can only be forwarded.
+      const forwardOnly =
+        extractMessageContent(originalMessage)?.type === 'poll' || (session.replyChainMessages?.length ?? 0) > 1;
 
-      return { type: 'CHANNEL_SELECTED', channelId: selectedChannelId, isGreenListed: shouldAutoForward, isPoll };
+      return { type: 'CHANNEL_SELECTED', channelId: selectedChannelId, isGreenListed: shouldAutoForward, forwardOnly };
     }
   ));
 

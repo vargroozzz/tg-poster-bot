@@ -5,16 +5,16 @@ import { SessionState } from '../../../shared/constants/flow-states.js';
 describe('transition — CHANNEL_SELECT', () => {
   it('goes to PREVIEW and auto-forwards when green-listed', () => {
     const result = transition(SessionState.CHANNEL_SELECT, {
-      type: 'CHANNEL_SELECTED', channelId: 'ch1', isGreenListed: true, isPoll: false,
+      type: 'CHANNEL_SELECTED', channelId: 'ch1', isGreenListed: true, forwardOnly: false,
     });
     expect(result.newState).toBe(SessionState.PREVIEW);
     expect(result.step).toEqual({ type: 'show_preview' });
     expect(result.sessionUpdates).toMatchObject({ selectedChannel: 'ch1', selectedAction: 'forward' });
   });
 
-  it('goes to PREVIEW and auto-forwards when message is a poll', () => {
+  it('goes to PREVIEW and auto-forwards when it can only be forwarded (a poll or a thread)', () => {
     const result = transition(SessionState.CHANNEL_SELECT, {
-      type: 'CHANNEL_SELECTED', channelId: 'ch1', isGreenListed: false, isPoll: true,
+      type: 'CHANNEL_SELECTED', channelId: 'ch1', isGreenListed: false, forwardOnly: true,
     });
     expect(result.newState).toBe(SessionState.PREVIEW);
     expect(result.step).toEqual({ type: 'show_preview' });
@@ -23,7 +23,7 @@ describe('transition — CHANNEL_SELECT', () => {
 
   it('goes to ACTION_SELECT for a normal message', () => {
     const result = transition(SessionState.CHANNEL_SELECT, {
-      type: 'CHANNEL_SELECTED', channelId: 'ch1', isGreenListed: false, isPoll: false,
+      type: 'CHANNEL_SELECTED', channelId: 'ch1', isGreenListed: false, forwardOnly: false,
     });
     expect(result.newState).toBe(SessionState.ACTION_SELECT);
     expect(result.step).toEqual({ type: 'show_action_select' });
@@ -143,7 +143,7 @@ describe('transition — full transform path', () => {
 describe('transition — error cases', () => {
   it('throws when no edge matches', () => {
     expect(() =>
-      transition(SessionState.PREVIEW, { type: 'CHANNEL_SELECTED', channelId: 'x', isGreenListed: false, isPoll: false })
+      transition(SessionState.PREVIEW, { type: 'CHANNEL_SELECTED', channelId: 'x', isGreenListed: false, forwardOnly: false })
     ).toThrow('No transition: preview + CHANNEL_SELECTED');
   });
 });
