@@ -54,7 +54,9 @@ export class PostPublisherService {
             chatId: parseInt(post.replyToChannelId, 10),
             quote: quoted ? post.originalForward.replyQuote : undefined,
           }
-        : origin && { chatId: origin.chatId, messageId: origin.messageId, quote: quoted ? origin.quote : undefined };
+        : // The source's own reply, in a chat the bot may not reach (12-19: "message to be replied
+          // not found"); posting without the link beats failing the post.
+          origin && { chatId: origin.chatId, messageId: origin.messageId, quote: quoted ? origin.quote : undefined, allowWithoutReply: true };
 
     return await this.mediaSender.sendMessage(
       post.targetChannelId,

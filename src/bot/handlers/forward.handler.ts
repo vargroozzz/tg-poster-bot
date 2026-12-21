@@ -1,4 +1,4 @@
-import { Context, NextFunction } from 'grammy';
+import { Context, GrammyError, HttpError, NextFunction } from 'grammy';
 import type { InlineKeyboardMarkup, Message } from 'grammy/types';
 import { parseForwardInfo, isOwnCommand } from '../../utils/message-parser.js';
 import { transformerService } from '../../services/transformer.service.js';
@@ -176,13 +176,21 @@ export function groupBurstItems(messages: Message[]): Message[][] {
     }, []);
 }
 
+/** What to tell the sender when their post couldn't be started; the details go to the log. */
+export const failureText = (error: unknown): string =>
+  error instanceof HttpError
+    ? "❌ Couldn't reach Telegram (network error), so this post wasn't started. Send it again."
+    : error instanceof GrammyError
+      ? `❌ Telegram refused a step of this post (${error.description}). Send it again.`
+      : "❌ The bot couldn't start this post (internal or database error, logged). Send it again.";
+
 function bufferBurst(ctx: Context, message: Message, userId: number): void {
   const existing = burstBuffers.get(userId);
   if (existing) clearTimeout(existing.timeout);
   const timeout = setTimeout(() => {
-    flushBurst(userId).catch(async (err) => {
-      logger.error('Error processing forward burst:', err);
-      await ctx.reply('❌ Error processing message. Please try again.').catch(() => {});
+    flushBurst(userId).catch(async (error: unknown) => {
+      logger.error('Error processing forward burst:', error);
+      await ctx.reply(failureText(error)).catch(() => {});
     });
   }, BURST_WINDOW_MS);
   burstBuffers.set(userId, { messages: [...(existing?.messages ?? []), message], timeout, ctx: existing?.ctx ?? ctx });
@@ -394,7 +402,7 @@ content.on([
     await processSingleMessage(ctx, message);
   } catch (error) {
     logger.error('Error handling message:', error);
-    await ctx.reply('❌ Error processing message. Please try again.');
+    await ctx.reply(failureText(error));
   }
 });
 

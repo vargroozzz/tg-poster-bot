@@ -33,6 +33,20 @@ describe('PostPublisherService.publish, a reply', () => {
     }));
   });
 
+  // 12-19 14:30: the source replied to a message the bot can't reach, and the post failed.
+  it("posts anyway when the source's own reply target is out of reach", async () => {
+    const sendMessage = vi.fn().mockResolvedValue({ message_id: 44 });
+    const post = reply({
+      replyToMessageId: undefined,
+      replyToChannelId: undefined,
+      originalForward: { messageId: 1, chatId: 100, replyParameters: { chatId: -1003333, messageId: 7 } },
+    });
+    await new PostPublisherService({ sendMessage } as unknown as Api).publish(post);
+    expect(sendMessage).toHaveBeenCalledWith('-1001111', 'hello reply', expect.objectContaining({
+      reply_parameters: { message_id: 7, chat_id: -1003333, allow_sending_without_reply: true },
+    }));
+  });
+
   const quoted = reply({ originalForward: { messageId: 1, chatId: 100, replyQuote: { text: 'part', position: 3 } } });
 
   it('quotes the parent', async () => {

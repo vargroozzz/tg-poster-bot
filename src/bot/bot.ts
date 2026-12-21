@@ -3,7 +3,7 @@ import { Bot } from 'grammy';
 import { config } from '../config/index.js';
 import { logger } from '../utils/logger.js';
 import { parseCommandName, NON_OWNER_COMMANDS } from '../core/proposals/proposal.js';
-import { retryDeletesOnNetworkError } from './retry-deletes.js';
+import { retryOnNetworkError } from './retry-on-network-error.js';
 
 // grammy's default keep-alive agent holds idle sockets forever; Telegram closes them in the
 // quiet stretch between slots, and the next send fails instantly on the dead socket. Drop
@@ -13,7 +13,7 @@ export const bot = new Bot(config.botToken, {
 });
 
 // A dropped delete otherwise leaves a stray preview message in the chat.
-bot.api.config.use(retryDeletesOnNetworkError);
+bot.api.config.use(retryOnNetworkError);
 
 // Auth middleware. The owner may do anything. Non-owners (proposers) may send content
 // to propose and use only the allowlisted commands; every other command is owner-only.

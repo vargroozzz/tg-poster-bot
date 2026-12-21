@@ -3,19 +3,19 @@ import { HttpError } from 'grammy';
 
 vi.mock('../../utils/logger.js', () => ({ logger: { warn: vi.fn(), info: vi.fn() } }));
 
-const { retryDeletesOnNetworkError, FAST_FAILURE_MS } = await import('../retry-deletes.js');
+const { retryOnNetworkError, FAST_FAILURE_MS } = await import('../retry-on-network-error.js');
 
-type Prev = Parameters<typeof retryDeletesOnNetworkError>[0];
+type Prev = Parameters<typeof retryOnNetworkError>[0];
 const OK = { ok: true, result: true };
 const networkError = () => new HttpError('Network request failed', new Error('reset'));
-const run = (prev: ReturnType<typeof vi.fn>, method: string, signal?: AbortSignal) => {
-  const result = retryDeletesOnNetworkError(prev as unknown as Prev, method as Parameters<Prev>[0], {}, signal);
+const run = (prev: ReturnType<typeof vi.fn>, method: string, signal?: AbortSignal, payload: object = {}) => {
+  const result = retryOnNetworkError(prev as unknown as Prev, method as Parameters<Prev>[0], payload, signal);
   // Settle before advancing timers, so a rejection isn't reported as unhandled.
   result.catch(() => {});
   return result;
 };
 
-describe('retryDeletesOnNetworkError', () => {
+describe('retryOnNetworkError', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
@@ -52,9 +52,18 @@ describe('retryDeletesOnNetworkError', () => {
     expect(prev).toHaveBeenCalledTimes(1);
   });
 
-  it('never retries a send, which could post twice', async () => {
+  // 12-16 and 12-20: the channel prompt for a forwarded post failed fast on the network.
+  it('retries a send to a private chat (a prompt to the owner)', async () => {
+    const prev = vi.fn().mockRejectedValueOnce(networkError()).mockResolvedValue(OK);
+    const result = run(prev, 'sendMessage', undefined, { chat_id: 468074317, text: 'x' });
+    await vi.runAllTimersAsync();
+    expect(await result).toEqual(OK);
+    expect(prev).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([-1001234, '@channel', undefined])('never retries a send to a channel (%s), which could post twice', async (chatId) => {
     const prev = vi.fn().mockRejectedValue(networkError());
-    await expect(run(prev, 'sendMessage')).rejects.toBeInstanceOf(HttpError);
+    await expect(run(prev, 'sendMessage', undefined, { chat_id: chatId })).rejects.toBeInstanceOf(HttpError);
     expect(prev).toHaveBeenCalledTimes(1);
   });
 
