@@ -68,13 +68,26 @@ export class QueueRepackService {
     const newTimes = computeRepackSlots(posts.length, firstSlot, intervalMinutes, sleepWindow);
 
     // Update order avoids unique-index conflicts on (scheduledTime, targetChannelId):
-    // expanding (new end > old end) → last-to-first
-    // compressing or same end → first-to-last
-    const expanding = newTimes[newTimes.length - 1] > posts[posts.length - 1].scheduledTime;
-    const indices = Array.from({ length: posts.length }, (_, i) => i);
-    const orderedIndices = expanding ? [...indices].reverse() : indices;
+    // posts moving later go last-to-first, then posts moving earlier go first-to-last;
+    // posts whose time does not change are skipped. Because both old and new times are
+    // strictly increasing, every target slot is guaranteed free when moved into.
+    const later: number[] = [];
+    const earlier: number[] = [];
+    for (let i = 0; i < posts.length; i++) {
+      const newMs = newTimes[i].getTime();
+      const oldMs = posts[i].scheduledTime.getTime();
+      if (newMs > oldMs) {
+        later.push(i);
+      } else if (newMs < oldMs) {
+        earlier.push(i);
+      }
+    }
 
-    for (const i of orderedIndices) {
+    for (let k = later.length - 1; k >= 0; k--) {
+      const i = later[k];
+      await this.repository.moveSlot(posts[i]._id.toString(), newTimes[i]);
+    }
+    for (const i of earlier) {
       await this.repository.moveSlot(posts[i]._id.toString(), newTimes[i]);
     }
 
