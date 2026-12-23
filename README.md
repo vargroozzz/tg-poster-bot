@@ -1,10 +1,10 @@
 # Telegram Channel Poster Bot
 
-A Telegram bot that helps schedule channel posts with automatic attribution. Forward messages from any source, and the bot will schedule them to your channel at the next available time slot (hh:00:01 or hh:30:01 in Europe/Kyiv timezone).
+A Telegram bot that helps schedule channel posts with automatic attribution. Forward messages from any source, and the bot will schedule them to your channel at the next available time slot (every 15, 30 or 60 minutes, in Europe/Kyiv time).
 
 ## Features
 
-- 📅 **Automatic Scheduling** - Posts are scheduled to the nearest available hh:00:01 or hh:30:01 time slot
+- 📅 **Automatic Scheduling** - Each post takes its channel's next slot, every 15, 30 or 60 minutes (`/interval`)
 - ⏰ **Cron-Based Publishing** - Background worker posts messages at scheduled time (independent of Telegram's Bot API limitations)
 - 📍 **Per-Message Channel Selection** - Choose destination channel for each post via inline buttons
 - 📢 **Multi-Channel Support** - Manage multiple posting channels, select target for each message
@@ -17,21 +17,19 @@ A Telegram bot that helps schedule channel posts with automatic attribution. For
 - 👁 **Preview Before Scheduling** - See the transformed post before committing
 - 🟢 **Green List** - Auto-forward posts from trusted channels without prompting
 - 🔴 **Red List** - Omit channel attribution when transforming posts from specific channels
-- 🔒 **Single User** - Authorized for one user only (secure and private)
+- 🔒 **One Owner** - Only the owner schedules posts; others can propose posts for the owner to review
 - 📦 **Supports Multiple Media Types** - Text, photos, videos, documents, and animations
 - 💬 **Reply-Driven UX** - Reply to forwarded messages with commands (no need to look up IDs)
 
 ## How It Works
 
 1. Add your posting channels with `/addchannel <channel_id>` (bot must be admin)
-2. Forward a message to the bot
-3. **Select which channel** to post to from your configured channels
-4. **Choose text handling** (if message has text): Keep / Remove / Wrap in quote
-5. If from a green-listed source → automatically schedules as-is
-6. Otherwise → choose "Transform & Schedule" or "Forward As-Is"
-7. Bot saves the post to MongoDB with scheduled time
-8. **Background worker** checks every 30 seconds and publishes posts at their scheduled time
-9. Posts appear in your channel at exactly hh:00:01 or hh:30:01
+2. Send or forward a message to the bot
+3. **Select which channel** to post to
+4. **Choose the action**: ⚡ Quick post, ✨ Transform or ➡️ Forward (a post from a green-listed source is always forwarded)
+5. For Transform, **choose the text** (keep, quote, replace or remove) and who to credit
+6. Check the **preview** and tap ✅ Schedule: the post takes the channel's next slot
+7. A **background worker** checks every 30 seconds and publishes the posts that are due
 
 ## Setup
 
@@ -107,6 +105,15 @@ npm run build
 npm start
 ```
 
+**Checks:**
+
+```bash
+npm run lint
+npx vitest run   # npm test stays in watch mode
+```
+
+Environment variables, deployment and troubleshooting: [docs/operations.md](docs/operations.md).
+
 ## Commands
 
 ### Channel Management
@@ -123,11 +130,16 @@ npm start
 - `/addnickname <user_id> <nickname>` - Set custom nickname for a user
 - `/removenickname <user_id>` - Remove user's custom nickname
 - `/listnicknames` - Show all configured user nicknames
+- `/getid [@username]` - Show your ID, a @username's, or (as a reply) the author's or channel's
+- `/setnickname <nickname>` - For people other than the owner: set your name, needed to propose posts
 
 ### Schedule / Queue
 
 - `/status` - Show pending scheduled posts (count and next 5)
 - `/queue` - View and manage post queue per channel
+- `/failed` - Requeue or delete posts that failed on a network error or rate limit
+- `/interval` - Set a channel's post interval (15, 30 or 60 minutes)
+- Send a post's link (`t.me/<username>/<id>` or `t.me/c/<id>/<id>`) - Reply to a post already published in your channel
 
 ### Sleep Window
 
@@ -158,15 +170,14 @@ You can reply to any forwarded message with these commands (no need to provide I
 
 ### Green List
 
-If a channel is green-listed, all forwards from it are automatically scheduled as-is with no transformation.
+If a channel is green-listed, its posts are forwarded as-is: you pick the channel and confirm the preview.
 
 ### Transform Action
 
-- **From channel (not red-listed) with message link:** Adds `via [Channel Name](link)` (uses @username if available)
-- **From channel (not red-listed) without message link:** No attribution added
-- **From channel (red-listed):** Omits channel reference, adds custom nickname if user has one
-- **From user with custom nickname:** Adds `via Custom Nickname`
-- **From user without custom nickname:** No attribution added
+- **From channel (not red-listed) with message link:** Adds `via [Channel Name](link)`, or `from Custom Nickname via [Channel Name](link)`
+- **From channel (not red-listed) without message link:** Adds `via Custom Nickname` if you credit someone
+- **From channel (red-listed):** Omits channel reference, adds `via Custom Nickname` if you credit someone
+- **From a user, or your own content:** Adds `via Custom Nickname` if you credit someone
 
 ### Text Handling
 
@@ -175,10 +186,11 @@ When a message has text/caption, you can choose:
 - **Keep text** - Leave text as-is
 - **Remove text** - Remove all text/caption
 - **Wrap in quote** - Wrap text in Telegram blockquote
+- **Preset / Add text** - Replace it with a saved or typed text
 
 ### Forward As-Is Action
 
-Posts the message exactly as received with no modifications (except text handling if selected).
+Posts the message exactly as received, keeping Telegram's "Forwarded from".
 
 ## Architecture
 
