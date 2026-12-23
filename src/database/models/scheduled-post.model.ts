@@ -66,6 +66,7 @@ const scheduledPostSchema = new Schema<IScheduledPost>({
       chatId: Number,
       messageId: Number,
       quote: Schema.Types.Mixed,
+      origin: { chatId: Number, messageId: Number },
     },
     replyQuote: Schema.Types.Mixed,
   },

@@ -61,9 +61,14 @@ The Bot API's `schedule_date` doesn't work for channels (it posts at once), so p
   (`/interval`), counted from the top of the hour; slots fall one second past (hh:30:01). A new post goes
   after the channel's last queued one, so gaps aren't filled. `/sleep` hours are skipped. Times are stored in
   UTC; slots are calculated in Kyiv time.
-- **Errors**: a network error or 429 leaves the post `pending`, retried every cycle for ~10 min. Any other
-  error fails it at once. A failed post fails its waiting replies, and the owner is told. `/failed` requeues
-  or deletes posts that failed on a network error or 429.
+- **Errors**: a network error, 429 or Telegram 5xx leaves the post `pending`, retried every cycle for
+  ~10 min. Any other error fails it at once. A failed post fails its waiting replies, and the owner is told.
+  `/failed` requeues or deletes any failed post; replies that failed with their parent come back with it.
+- **Missing reply target**: a bot can reply only to a message in a chat it's a member of, public channels
+  included. A source that replied to a copy (in a discussion group, say) tries the original channel post
+  next (`replyParameters.origin`); with no target left, the post goes out without the reply link
+  (`post-publisher.service.ts`). `allow_sending_without_reply` doesn't help: Telegram ignores it for a
+  reply in another chat.
 - **Double posts**: a request that failed on our side may still have posted, so a retried post can appear
   twice. The worker accepts that. The API-level retry (`src/bot/retry-on-network-error.ts`) doesn't: it covers
   only deletes and private-chat messages, never channel posts.

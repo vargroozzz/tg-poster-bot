@@ -12,14 +12,19 @@ const toReplyQuote = ({ text, position, entities, rich_texts }: RichTextQuote): 
 /** Extract reply-to parameters (and the quoted fragment, if any) from external_reply. */
 function extractReplyParameters(message: Message): ForwardInfo['replyParameters'] {
   const ext = message.external_reply;
-  if (ext?.chat && ext.message_id !== undefined) {
-    return {
-      chatId: ext.chat.id,
-      messageId: ext.message_id,
-      ...(message.quote ? { quote: toReplyQuote(message.quote) } : {}),
-    };
-  }
-  return undefined;
+  const replied =
+    ext?.chat && ext.message_id !== undefined ? { chatId: ext.chat.id, messageId: ext.message_id } : undefined;
+  const origin =
+    ext?.origin.type === 'channel' ? { chatId: ext.origin.chat.id, messageId: ext.origin.message_id } : undefined;
+  // A copy in a private chat has no chat to name, only its origin.
+  const target = replied ?? origin;
+  if (!target) return undefined;
+  const isCopy = !!origin && (origin.chatId !== target.chatId || origin.messageId !== target.messageId);
+  return {
+    ...target,
+    ...(message.quote ? { quote: toReplyQuote(message.quote) } : {}),
+    ...(isCopy ? { origin } : {}),
+  };
 }
 
 export function parseForwardInfo(message: Message): ForwardInfo {

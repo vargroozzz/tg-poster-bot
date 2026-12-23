@@ -59,8 +59,8 @@ Check first that the code you're debugging is the code that's deployed.
 3. Check that `AUTHORIZED_USER_ID` is your id.
 
 **Posts aren't published**
-1. `/failed` lists the posts that failed on a network error or rate limit, and can requeue them.
-2. The post's `error` field and the logs say why any other post failed.
+1. `/failed` lists the posts that failed, each with its error, and can requeue or delete them.
+2. The logs say more about why a post failed.
 3. The bot must be an admin of the channel, with permission to post.
 4. A reply in `waiting_parent` goes out only after its parent.
 

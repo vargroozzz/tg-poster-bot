@@ -906,7 +906,7 @@ export function registerScheduling(): void {
       if (session.editingPostId) {
         await sessionSvc.complete(sessionKey);
         const dropped = await new ScheduledPostRepository().deleteIfFailed(session.editingPostId);
-        await ctx.reply(dropped ? '🗑 Failed post dropped.' : 'Edit cancelled.');
+        await ctx.reply(dropped ? '🗑 Failed post dropped. If replies were waiting on it, /failed lists them now.' : 'Edit cancelled.');
         logger.info(`Edit cancelled for session ${sessionKey}`);
         return;
       }

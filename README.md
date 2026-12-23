@@ -137,7 +137,7 @@ Environment variables, deployment and troubleshooting: [docs/operations.md](docs
 
 - `/status` - Show pending scheduled posts (count and next 5)
 - `/queue` - View and manage post queue per channel
-- `/failed` - Requeue or delete posts that failed on a network error or rate limit
+- `/failed` - Requeue or delete posts that failed to publish
 - `/interval` - Set a channel's post interval (15, 30 or 60 minutes)
 - Send a post's link (`t.me/<username>/<id>` or `t.me/c/<id>/<id>`) - Reply to a post already published in your channel
 

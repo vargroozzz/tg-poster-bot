@@ -8,8 +8,7 @@ import type {
 } from '../../types/message.types.js';
 import { htmlToRichBlocks, mediaBlock, collageBlock } from './rich.js';
 
-// allowWithoutReply: post anyway when the replied-to message is gone or out of the bot's reach.
-export type ReplyParams = { chatId: number; messageId: number; quote?: ReplyQuote; allowWithoutReply?: boolean };
+export type ReplyParams = { chatId: number; messageId: number; quote?: ReplyQuote };
 
 // quote_rich_texts overrides quote/quote_entities; the plain text still goes along (when a rich
 // quote has any) in case the parent ends up published as a plain message.
@@ -22,12 +21,10 @@ export const toReplyParameters = ({
   chatId,
   messageId,
   quote,
-  allowWithoutReply,
 }: ReplyParams): RichQuoteReplyParameters => ({
   message_id: messageId,
   chat_id: chatId,
   ...(quote ? { ...quoteFields(quote), quote_position: quote.position } : {}),
-  ...(allowWithoutReply ? { allow_sending_without_reply: true } : {}),
 });
 
 const replyOpts = (replyParameters?: ReplyParams) =>

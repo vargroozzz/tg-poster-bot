@@ -1,6 +1,8 @@
 import { Api, GrammyError, HttpError } from 'grammy';
 import { ScheduledPost, FAILED, type IScheduledPost } from '../database/models/scheduled-post.model.js';
 import { ScheduledPostRepository, PARENT_FAILED } from '../database/repositories/scheduled-post.repository.js';
+import { PostingChannel } from '../database/models/posting-channel.model.js';
+import { channelLabel } from '../shared/helpers/channel.helper.js';
 import { config } from '../config/index.js';
 import { logger } from '../utils/logger.js';
 import { formatSlotTime } from '../utils/time-slots.js';
@@ -9,9 +11,10 @@ import { PostPublisherService } from '../core/posting/post-publisher.service.js'
 // 20 worker cycles of 30s: rides out a ~10 minute network outage before giving up.
 export const MAX_PUBLISH_ATTEMPTS = 20;
 
-// A network failure (HttpError) or a rate limit; anything else Telegram rejected for good.
+// A network failure (HttpError), a rate limit or Telegram's own trouble (5xx); anything else it
+// rejected for good.
 export const isTransient = (error: unknown): boolean =>
-  error instanceof HttpError || (error instanceof GrammyError && error.error_code === 429);
+  error instanceof HttpError || (error instanceof GrammyError && (error.error_code === 429 || error.error_code >= 500));
 
 /**
  * Background worker service for processing scheduled posts
@@ -148,10 +151,13 @@ export class PostWorkerService {
   private async failReplies(post: IScheduledPost, error: string) {
     try {
       const failed = await this.repository.failWaitingReplies(post._id.toString(), PARENT_FAILED);
+      // The label is a nicety: a failed lookup must not cost the owner the notice.
+      const channel = await PostingChannel.findOne({ channelId: post.targetChannelId }).catch(() => null);
       await this.api.sendMessage(
         config.authorizedUserId,
-        `⚠️ A post scheduled for ${formatSlotTime(post.scheduledTime)} failed to publish: ${error}` +
-          (failed > 0 ? `\n${failed} ${failed === 1 ? 'reply' : 'replies'} waiting on it failed too.` : '')
+        `⚠️ A post for ${channelLabel(channel ?? { channelId: post.targetChannelId })} scheduled for ${formatSlotTime(post.scheduledTime)} failed to publish: ${error}` +
+          (failed > 0 ? `\n${failed} ${failed === 1 ? 'reply' : 'replies'} waiting on it failed too.` : '') +
+          '\nOpen /failed to schedule it again or delete it.'
       );
     } catch (notifyError) {
       logger.error(`Failed to settle replies of failed post ${post._id}:`, notifyError);

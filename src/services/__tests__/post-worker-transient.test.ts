@@ -13,6 +13,8 @@ describe('isTransient', () => {
   it('retries network failures and rate limits', () => {
     expect(isTransient(new HttpError("Network request for 'sendVideo' failed!", new Error('ETIMEDOUT')))).toBe(true);
     expect(isTransient(apiError(429))).toBe(true);
+    expect(isTransient(apiError(500))).toBe(true);
+    expect(isTransient(apiError(502))).toBe(true);
   });
 
   it('gives up on errors Telegram rejected for good', () => {

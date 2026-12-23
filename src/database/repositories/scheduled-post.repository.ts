@@ -6,6 +6,7 @@ import { getPostInterval } from '../../utils/post-interval.js';
 import { findNextAvailableSlot } from '../../utils/time-slots.js';
 
 export const PARENT_FAILED = 'The post it replies to failed to publish';
+export const PARENT_DROPPED = 'The post it replied to failed and was deleted';
 
 /**
  * Repository for scheduled posts
@@ -57,11 +58,25 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
   }
 
   /**
-   * Mark a post as successfully posted
+   * The failed posts /failed shows, oldest first. A reply that failed only because its parent did
+   * is left out: requeueing the parent brings it back (restoreFailedReplies).
    */
-  /** Delete a post only if it failed: ❌ Cancel on its /failed preview drops it. */
+  async findFailed(): Promise<IScheduledPost[]> {
+    return await this.model.find({ status: FAILED, error: { $ne: PARENT_FAILED } }).sort({ scheduledTime: 1 });
+  }
+
+  /**
+   * Delete a post only if it failed: ❌ Cancel on its /failed preview drops it. The replies that
+   * failed with it can't come back with it any more, so /failed lists them on their own.
+   */
   async deleteIfFailed(postId: string): Promise<boolean> {
-    return (await this.model.findOneAndDelete({ _id: postId, status: FAILED })) !== null;
+    const deleted = await this.model.findOneAndDelete({ _id: postId, status: FAILED });
+    if (!deleted) return false;
+    await this.model.updateMany(
+      { parentPostId: postId, status: FAILED, error: PARENT_FAILED },
+      { $set: { error: PARENT_DROPPED }, $unset: { parentPostId: '' } }
+    );
+    return true;
   }
 
   /**
@@ -75,6 +90,9 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
     })) !== null;
   }
 
+  /**
+   * Mark a post as successfully posted
+   */
   async markPosted(postId: string, telegramMessageId: number): Promise<void> {
     await this.model.findByIdAndUpdate(postId, {
       status: 'posted',

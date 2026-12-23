@@ -65,6 +65,20 @@ describe('parseForwardInfo — external_reply', () => {
     expect(result.replyParameters).toEqual({ chatId: -1002, messageId: 55 });
   });
 
+  it('keeps the channel post behind a replied-to copy as origin', () => {
+    const origin = { type: 'channel' as const, date: 0, chat: { id: -1001, type: 'channel' as const, title: 'Test Chan' }, message_id: 42 };
+    const chat = { id: -1002, type: 'supergroup' as const, title: 'Discussion' };
+    const inGroup = makeBase({ external_reply: { origin, chat, message_id: 55 } });
+    expect(parseForwardInfo(inGroup).replyParameters).toEqual({
+      chatId: -1002,
+      messageId: 55,
+      origin: { chatId: -1001, messageId: 42 },
+    });
+    // A copy in a private chat: Telegram names no chat, so the origin is the target.
+    const inPrivate = makeBase({ external_reply: { origin } });
+    expect(parseForwardInfo(inPrivate).replyParameters).toEqual({ chatId: -1001, messageId: 42 });
+  });
+
   it('omits replyParameters when external_reply has no chat/message_id', () => {
     const msg = makeBase({
       external_reply: {

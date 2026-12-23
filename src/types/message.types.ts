@@ -31,7 +31,14 @@ export interface ForwardInfo {
   messageLink?: string;
   mediaGroupMessageIds?: number[]; // For forwarding entire albums
   replyChainMessageIds?: number[]; // For reply chains
-  replyParameters?: { chatId: number; messageId: number; quote?: ReplyQuote }; // For cross-chat reply posting
+  // For cross-chat reply posting. origin: the channel post the replied-to message is a copy of
+  // (in a discussion group, say), when that's another message.
+  replyParameters?: {
+    chatId: number;
+    messageId: number;
+    quote?: ReplyQuote;
+    origin?: { chatId: number; messageId: number };
+  };
   // Quote of an in-chat message (the parent post's text the bot sent on 💬 Add reply)
   replyQuote?: ReplyQuote;
 }

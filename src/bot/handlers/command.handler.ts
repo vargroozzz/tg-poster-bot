@@ -29,9 +29,9 @@ import { getSleepWindow } from '../../utils/sleep-window.js';
 import { createSleepStatusKeyboard } from '../keyboards/sleep.keyboard.js';
 import { getPostInterval } from '../../utils/post-interval.js';
 import { createChannelIntervalListKeyboard } from '../keyboards/interval.keyboard.js';
-import { ScheduledPost, FAILED } from '../../database/models/scheduled-post.model.js';
+import { ScheduledPostRepository } from '../../database/repositories/scheduled-post.repository.js';
 import { PreviewGeneratorService } from '../../core/preview/preview-generator.service.js';
-import { PreviewSenderService } from '../../core/preview/preview-sender.service.js';
+import { PreviewSenderService, previewKeyboardFor } from '../../core/preview/preview-sender.service.js';
 import { SessionState } from '../../shared/constants/flow-states.js';
 import { getSessionService } from './callbacks/shared.js';
 
@@ -75,7 +75,7 @@ bot.command('help', async (ctx: Context) => {
 
 📊 Status:
 /status - Show pending scheduled posts count and next 5 posts
-/failed - Show the posts a network error skipped, to schedule again
+/failed - Show the posts that failed to publish, to schedule again or delete
 
 🎨 Attribution Control:
 /addgreen <channel_id> - Add channel to green list (forwards as-is automatically)
@@ -699,10 +699,6 @@ bot.command('interval', async (ctx: Context) => {
 });
 
 
-// Failures a network glitch or rate limit caused: the post itself was fine, so it's worth
-// showing the owner again. Replies that failed with one come back with it.
-const SKIPPED_BY_NETWORK = /Network request|\b429\b/;
-
 // Each post /failed shows gets an edit session of its own; createForEdit keys them by these
 // ids (0 and -1 are the edit and reply sentinels). A rerun replaces the previous run's.
 const FAILED_EDIT_MESSAGE_ID = -2;
@@ -714,9 +710,9 @@ bot.command('failed', async (ctx: Context) => {
   try {
     const userId = ctx.from?.id;
     if (!userId) return;
-    const posts = await ScheduledPost.find({ status: FAILED, error: SKIPPED_BY_NETWORK }).sort({ scheduledTime: 1 });
+    const posts = await new ScheduledPostRepository().findFailed();
     if (posts.length === 0) {
-      await ctx.reply('✅ No posts were skipped by network errors.');
+      await ctx.reply('✅ No failed posts.');
       return;
     }
 
@@ -724,7 +720,7 @@ bot.command('failed', async (ctx: Context) => {
       await ctx.reply('⏳ Still sending the previous /failed run.');
       return;
     }
-    await ctx.reply(`📤 ${posts.length} post(s) were skipped by network errors. ✅ Schedule puts one back in the queue.`);
+    await ctx.reply(`📤 ${posts.length} post(s) failed to publish. ✅ Schedule puts one back in the queue, ❌ Cancel deletes it.`);
     const previewSender = new PreviewSenderService(ctx.api);
     // In the background: sending them all outlasts the webhook's 10s, and Telegram would
     // redeliver /failed (and rerun it) until the handler returned in time.
@@ -735,8 +731,15 @@ bot.command('failed', async (ctx: Context) => {
           try {
             const session = await getSessionService().createForEdit(userId, post, FAILED_EDIT_MESSAGE_ID - index);
             const sessionId = session._id.toString();
-            await previewSender.sendPreview(userId, await new PreviewGeneratorService().generatePreview(session), sessionId, {
-              controlPrefix: `⚠️ Was due ${formatSlotTime(post.scheduledTime)}: ${escapeHtml(post.error ?? '')}`,
+            const content = await new PreviewGeneratorService().generatePreview(session);
+            const controlPrefix = `⚠️ Was due ${formatSlotTime(post.scheduledTime)}: ${escapeHtml(post.error ?? '')}`;
+            await previewSender.sendPreview(userId, content, sessionId, { controlPrefix }).catch(async (error: unknown) => {
+              // Content Telegram refuses fails here as it did in the channel; the buttons must still come.
+              logger.warn(`Couldn't preview failed post ${post._id}:`, error);
+              await ctx.reply(`${controlPrefix}\n\n❌ Couldn’t show the post itself. Schedule or cancel?`, {
+                parse_mode: 'HTML',
+                reply_markup: previewKeyboardFor(session, sessionId, content),
+              });
             });
             await getSessionService().updateState(sessionId, SessionState.PREVIEW, {});
           } catch (error) {
