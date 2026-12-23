@@ -1,7 +1,8 @@
 import { Api } from 'grammy';
 import type { InlineKeyboardMarkup, MessageOriginChannel } from 'grammy/types';
 import type { MessageContent } from '../../types/message.types.js';
-import { MediaSenderService, supportsTextAbove } from '../sending/media-sender.service.js';
+import { MediaSenderService, supportsTextAbove, toReplyParameters, type ReplyParams } from '../sending/media-sender.service.js';
+import { QUOTE_ERROR } from '../posting/post-publisher.service.js';
 import { createPreviewActionKeyboard } from '../../bot/keyboards/preview-action.keyboard.js';
 import { logger } from '../../utils/logger.js';
 import { DIContainer } from '../../shared/di/container.js';
@@ -39,6 +40,19 @@ export function previewKeyboardFor(
   return createPreviewActionKeyboard(sessionId, textPlacement, slots, session.spoilerMenu);
 }
 
+async function withPreviewQuoteFallback<T>(
+  replyTo: ReplyParams | undefined,
+  send: (rp: ReplyParams | undefined) => Promise<T>
+): Promise<T> {
+  try {
+    return await send(replyTo);
+  } catch (error) {
+    if (!(replyTo?.quote && error instanceof Error && QUOTE_ERROR.test(error.message))) throw error;
+    logger.warn(`Preview reply quote rejected (${error.message}), showing without quote`);
+    return await send({ ...replyTo, quote: undefined });
+  }
+}
+
 export class PreviewSenderService {
   private mediaSender: MediaSenderService;
 
@@ -71,7 +85,59 @@ export class PreviewSenderService {
     // text-placement toggle can edit it in place instead of re-sending the preview.
     let contentMessageId: number | undefined;
 
-    if (session.selectedAction === 'forward') {
+    if (session.forwardBeforeReply) {
+      const orig = session.forwardBeforeReply;
+      const bulkOrigIds =
+        orig.mediaGroupMessageIds && orig.mediaGroupMessageIds.length > 1
+          ? orig.mediaGroupMessageIds
+          : null;
+      let previewReplyToId: number | undefined;
+      if (bulkOrigIds) {
+        const result = await this.api.forwardMessages(userId, orig.chatId, bulkOrigIds);
+        previewMessageIds.push(...result.map((r) => r.message_id));
+        previewReplyToId = result[0]?.message_id;
+      } else {
+        const result = await this.api.forwardMessage(userId, orig.chatId, orig.messageId);
+        previewMessageIds.push(result.message_id);
+        previewReplyToId = result.message_id;
+      }
+
+      const sourceQuote = session.originalMessage
+        ? parseForwardInfo(session.originalMessage).replyParameters?.quote
+        : undefined;
+      const replyToPreview: ReplyParams | undefined = previewReplyToId
+        ? { chatId: userId, messageId: previewReplyToId, quote: sourceQuote }
+        : undefined;
+
+      try {
+        if (session.selectedAction === 'forward') {
+          const origMsg = session.originalMessage;
+          if (!origMsg) throw new Error(`Session ${sessionId} missing originalMessage`);
+          const copiedId = await withPreviewQuoteFallback(replyToPreview, async (rp) =>
+            (
+              await this.api.copyMessage(
+                userId,
+                origMsg.chat.id,
+                origMsg.message_id,
+                rp ? { reply_parameters: toReplyParameters(rp) } : {}
+              )
+            ).message_id
+          );
+          previewMessageIds.push(copiedId);
+        } else {
+          const ids = await withPreviewQuoteFallback(replyToPreview, (rp) =>
+            this.mediaSender.sendAll(userId, content, rp, textAboveFor(session))
+          );
+          previewMessageIds.push(...ids);
+          contentMessageId = ids[0];
+        }
+      } catch (error) {
+        await Promise.all(
+          previewMessageIds.map((id) => this.api.deleteMessage(userId, id).catch(() => {}))
+        );
+        throw error;
+      }
+    } else if (session.selectedAction === 'forward') {
       let sourceChatId: number;
       let bulkMessageIds: number[] | null = null;
       let singleMessageId: number;
@@ -137,7 +203,9 @@ export class PreviewSenderService {
         chatId: Number(target.replyToChannelId),
         messageId: target.replyToMessageId,
       };
-      const replyParams = publishedParent ?? forwardInfo?.replyParameters;
+      const replyParams = session.dropExternalReply
+        ? undefined
+        : (publishedParent ?? forwardInfo?.replyParameters);
 
       // For replies: forward the replied-to message into the PM as visual context,
       // since cross-chat reply_parameters are rejected in private chats by Telegram.

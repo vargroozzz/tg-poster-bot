@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import type { Message } from 'grammy/types';
 import type { ForwardInfo, MessageContent, PostSelections } from '../../types/message.types.js';
+import type { ExpectedExternalOrigin, ForwardBeforeReply } from '../../core/posting/external-reply.js';
 import { SessionState } from '../../shared/constants/flow-states.js';
 
 /**
@@ -39,6 +40,13 @@ export interface ISession extends Document, PostSelections {
   // The Telegram update (a pasted post link, or a 💬 Add reply tap) that started this reply
   // session, so a twice-delivered update doesn't start it again.
   replyTriggerUpdateId?: number;
+  // External reply to a channel the bot isn't in: the original post to forward first (in the
+  // owner's PM), the origin we're waiting for the owner to forward, the prompt to clean up, or
+  // the owner's choice to publish without the original.
+  forwardBeforeReply?: ForwardBeforeReply;
+  externalReplyExpected?: ExpectedExternalOrigin;
+  externalReplyPromptMessageId?: number;
+  dropExternalReply?: boolean;
   createdAt: Date;
   updatedAt: Date;
   expiresAt: Date;
@@ -109,6 +117,10 @@ const sessionSchema = new Schema<ISession>({
   replyToChannelId: { type: String },
   replyToMessageId: { type: Number },
   replyTriggerUpdateId: { type: Number },
+  forwardBeforeReply: { type: Schema.Types.Mixed },
+  externalReplyExpected: { type: Schema.Types.Mixed },
+  externalReplyPromptMessageId: { type: Number },
+  dropExternalReply: { type: Boolean },
   createdAt: {
     type: Date,
     default: Date.now,

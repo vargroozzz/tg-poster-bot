@@ -58,9 +58,28 @@ describe('classifyScheduleConfirm — reply sessions', () => {
   });
 });
 
-describe('classifyScheduleConfirm — normal', () => {
+describe('classifyScheduleConfirm — normal & forward-and-reply', () => {
   it('routes a plain scheduling confirm to normal', () => {
     expect(classifyScheduleConfirm(session({ selectedChannel: 'chA' }))).toBe('normal');
+  });
+
+  it('routes an external-reply session with forwardBeforeReply to forward-and-reply', () => {
+    expect(
+      classifyScheduleConfirm(
+        session({
+          selectedChannel: 'chA',
+          forwardBeforeReply: { chatId: 1001, messageId: 50, content: { type: 'text', text: 'orig' } },
+        })
+      )
+    ).toBe('forward-and-reply');
+  });
+
+  it('keeps non-owner proposals routing to normal so owner review stays unchanged', () => {
+    expect(
+      classifyScheduleConfirm(
+        session({ selectedChannel: 'chA', proposalPending: true, proposedByUserId: 2002 })
+      )
+    ).toBe('normal');
   });
 
   it('prefers the edit route over reply/normal when editingPostId is set', () => {

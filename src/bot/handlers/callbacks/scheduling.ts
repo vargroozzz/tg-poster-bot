@@ -61,6 +61,15 @@ import {
   knownCredit,
 } from './shared.js';
 import { editEntryBlocker, movedReplyFields } from './edit-entry.js';
+import {
+  buildReplyForwardInfo,
+  stripExternalReply,
+  toParentForwardInfo,
+} from '../../../core/posting/external-reply.js';
+import {
+  EXT_REPLY_CALLBACK_PATTERN,
+  EXT_REPLY_CANCEL,
+} from '../../../shared/constants/external-reply-callbacks.js';
 
 const postScheduler = new PostSchedulerService();
 const queueService = new QueueService();
@@ -529,6 +538,61 @@ async function handoffToOwner(c: Confirm): Promise<void> {
   logger.info(`Proposal ${sessionKey} from user ${proposerId} handed off to owner`);
 }
 
+async function confirmForwardAndReply(c: Confirm): Promise<void> {
+  const { ctx, session, sessionKey, fromId } = c;
+
+  if (fromId !== undefined && fromId !== config.authorizedUserId) {
+    await ctx.deleteMessage().catch(() => {});
+    return;
+  }
+
+  const originalMessage = session.originalMessage;
+  const selectedChannel = session.selectedChannel;
+  const orig = session.forwardBeforeReply;
+  if (!originalMessage || !selectedChannel || !orig) {
+    await ctx.reply('Session is corrupted. Please send the message again.');
+    return;
+  }
+
+  const mediaGroupMessages = session.mediaGroupMessages;
+  const parsedForward = parseForwardInfo(originalMessage);
+  const rawForwardInfo =
+    mediaGroupMessages && mediaGroupMessages.length > 1
+      ? { ...parsedForward, mediaGroupMessageIds: mediaGroupMessages.map((msg) => msg.message_id) }
+      : parsedForward;
+  const replyForwardInfo = buildReplyForwardInfo(rawForwardInfo);
+
+  const replyContent = extractMessageContent(originalMessage, mediaGroupMessages);
+  if (!replyContent) {
+    await ctx.reply('Unsupported message type.');
+    return;
+  }
+
+  const { scheduledTime, replyPostId } = await postScheduler.scheduleForwardAndReply({
+    targetChannelId: selectedChannel,
+    parentForwardInfo: toParentForwardInfo(orig),
+    parentContent: orig.content,
+    replyAction: session.selectedAction === 'forward' ? 'forward' : 'transform',
+    replyOriginalMessage: originalMessage,
+    replyForwardInfo,
+    replyContent,
+    textHandling: session.textHandling ?? 'keep',
+    selectedUserId: session.selectedUserId,
+    customText: session.customText,
+    textAbove: textAboveFor(session),
+    spoilers: spoilersFor(session),
+  });
+
+  await finalizePreview(c);
+
+  await ctx.reply(
+    `↩️ Original + reply scheduled!\nTarget: ${await channelLabelById(selectedChannel)}\nScheduled for: ${formatSlotTime(scheduledTime)}`,
+    { reply_markup: await addReplyKeyboard(replyPostId) }
+  );
+
+  logger.info(`Forward + reply scheduled for session ${sessionKey}, reply post ${replyPostId}`);
+}
+
 async function confirmNew(c: Confirm): Promise<void> {
   const { ctx, session, sessionKey, fromId } = c;
 
@@ -551,7 +615,10 @@ async function confirmNew(c: Confirm): Promise<void> {
   }
 
   const mediaGroupMessages = session.mediaGroupMessages;
-  const forwardInfo = parseForwardInfo(originalMessage);
+  const parsedForwardInfo = parseForwardInfo(originalMessage);
+  const forwardInfo = session.dropExternalReply
+    ? stripExternalReply(parsedForwardInfo)
+    : parsedForwardInfo;
   if (mediaGroupMessages && mediaGroupMessages.length > 1) {
     forwardInfo.mediaGroupMessageIds = mediaGroupMessages.map((msg) => msg.message_id);
   }
@@ -610,6 +677,7 @@ const SCHEDULE_CONFIRM: Record<ScheduleRoute, (c: Confirm, route: ScheduleRoute)
   'reply-together': confirmReply,
   'reply-separated': confirmReply,
   'reply-published': confirmReply,
+  'forward-and-reply': (c) => confirmForwardAndReply(c),
   normal: (c) => confirmNew(c),
 };
 
@@ -627,6 +695,53 @@ async function toReplyAction(
 }
 
 export function registerScheduling(): void {
+
+  // External reply whose original couldn't be reached: owner chooses to publish without it or cancel.
+  bot.callbackQuery(EXT_REPLY_CALLBACK_PATTERN, async (ctx: Context) => {
+    try {
+      await ctx.answerCallbackQuery().catch(() => {});
+      const match = Array.isArray(ctx.match) ? ctx.match : undefined;
+      const decision = match?.[1];
+      const sessionId = match?.[2];
+      if (!decision || !sessionId) return;
+
+      const sessionSvc = getSessionService();
+      const session = await sessionSvc.findById(sessionId);
+      if (!session || session.userId !== ctx.from?.id || session.state !== SessionState.WAITING_FOR_ORIGINAL_FORWARD) {
+        await ctx.deleteMessage().catch(() => {});
+        return;
+      }
+
+      if (decision === EXT_REPLY_CANCEL) {
+        await sessionSvc.complete(sessionId);
+        await ctx.editMessageText('Cancelled.').catch(() => {});
+        return;
+      }
+
+      const postingChannels = await getActivePostingChannels();
+      if (postingChannels.length === 0) {
+        await sessionSvc.complete(sessionId);
+        await ctx.editMessageText('⚠️ No posting channels configured. Add channels first with /addchannel.');
+        return;
+      }
+
+      await sessionSvc.updateState(sessionId, SessionState.CHANNEL_SELECT, {
+        dropExternalReply: true,
+        externalReplyExpected: undefined,
+        externalReplyPromptMessageId: undefined,
+      });
+      await ctx.editMessageText('📍 Select target channel (publishing without the original post):', {
+        reply_markup: createChannelSelectKeyboard(postingChannels),
+      });
+    } catch (error) {
+      await ErrorMessages.catchAndReply(
+        ctx,
+        error,
+        'Error processing your choice. Please try again.',
+        'Error in extreply callback'
+      );
+    }
+  });
 
   // Handle channel selection
   bot.callbackQuery(/^select_channel:(.+)$/, transitionCallback(
@@ -656,6 +771,24 @@ export function registerScheduling(): void {
           reply_markup: createReplySlotKeyboard(session._id.toString()),
         });
         return null;
+      }
+
+      if (session.forwardBeforeReply) {
+        const poll = originalMessage.poll;
+        if (poll?.type === 'quiz' && poll.correct_option_ids === undefined) {
+          await getSessionService().complete(session._id.toString());
+          await ctx.editMessageText(
+            "❌ This quiz can't be posted as a reply: Telegram only lets a bot copy a quiz whose answer it knows. " +
+              'Send it as a post of its own instead.'
+          );
+          return null;
+        }
+        return {
+          type: 'CHANNEL_SELECTED',
+          channelId: selectedChannelId,
+          isGreenListed: false,
+          forwardOnly: !!poll,
+        };
       }
 
       const shouldAutoForward = await transformerService.shouldAutoForward(parseForwardInfo(originalMessage));

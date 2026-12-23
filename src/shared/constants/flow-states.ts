@@ -7,6 +7,7 @@ export enum SessionState {
   PREVIEW = 'preview',
   COMPLETED = 'completed',
   WAITING_FOR_REPLY_CONTENT = 'waiting_for_reply_content',
+  WAITING_FOR_ORIGINAL_FORWARD = 'waiting_for_original_forward',
   REPLY_SLOT_CHOICE = 'reply_slot_choice',
 }
 

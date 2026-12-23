@@ -123,6 +123,10 @@ export class SessionService {
     return await this.repository.findWaitingForReplyContent(userId);
   }
 
+  async findWaitingForOriginalForward(userId: number): Promise<ISession[]> {
+    return await this.repository.findWaitingForOriginalForward(userId);
+  }
+
   /**
    * Whether a live reply session was already started by this update (a redelivery).
    * ponytail: check-then-create, so two copies handled at the same instant both pass, and a

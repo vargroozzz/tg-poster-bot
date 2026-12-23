@@ -87,6 +87,17 @@ export class SessionRepository extends BaseRepository<ISession> {
     });
   }
 
+  /** Active sessions waiting for the owner to forward an external channel post, newest first. */
+  async findWaitingForOriginalForward(userId: number): Promise<ISession[]> {
+    return await this.model
+      .find({
+        userId,
+        state: SessionState.WAITING_FOR_ORIGINAL_FORWARD,
+        expiresAt: { $gt: new Date() },
+      })
+      .sort({ createdAt: -1 });
+  }
+
   /**
    * Count a user's proposals awaiting owner action (handed off, still in PREVIEW).
    */

@@ -100,9 +100,11 @@ type StepRenderer = (ctx: Context, sessionId: string) => Promise<void>;
 
 const STEP_RENDERERS: Record<FlowStep['type'], StepRenderer> = {
   show_action_select: async (ctx, sessionId) => {
-    const source = (await getSessionService().findById(sessionId))?.originalMessage;
-    await ctx.editMessageText(actionPrompt(), {
-      reply_markup: createForwardActionKeyboard(undefined, false, !source || messageHoldsText(source)),
+    const session = await getSessionService().findById(sessionId);
+    const source = session?.originalMessage;
+    const isReply = !!session?.isReply || !!session?.forwardBeforeReply;
+    await ctx.editMessageText(actionPrompt(isReply ? 'reply' : 'message'), {
+      reply_markup: createForwardActionKeyboard(undefined, isReply, !source || messageHoldsText(source)),
       parse_mode: 'HTML',
     });
   },

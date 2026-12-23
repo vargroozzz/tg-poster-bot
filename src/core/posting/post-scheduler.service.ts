@@ -1,5 +1,5 @@
 import type { Message } from 'grammy/types';
-import type { ForwardInfo, MessageContent, TextHandling } from '../../types/message.types.js';
+import type { ForwardInfo, MessageContent, TextHandling, TransformAction } from '../../types/message.types.js';
 import { ScheduledPostRepository } from '../../database/repositories/scheduled-post.repository.js';
 import { WAITING_PARENT, type PostSlot } from '../../database/models/scheduled-post.model.js';
 import { findNextAvailableSlot } from '../../utils/time-slots.js';
@@ -148,5 +148,64 @@ export class PostSchedulerService {
       scheduledTime: nextSlot,
       postId: scheduledPost._id.toString(),
     };
+  }
+
+  /**
+   * Schedule an external-reply pair in a single slot: the original post as a normal forward
+   * holding the slot, and the owner's post as its same-slot reply waiting on it.
+   */
+  async scheduleForwardAndReply(params: {
+    targetChannelId: string;
+    parentForwardInfo: ForwardInfo;
+    parentContent: MessageContent;
+    replyAction: TransformAction;
+    replyOriginalMessage?: Message;
+    replyForwardInfo: ForwardInfo;
+    replyContent: MessageContent;
+    textHandling: TextHandling;
+    selectedUserId?: number | null;
+    customText?: string;
+    textAbove?: boolean;
+    spoilers?: boolean[];
+  }): Promise<{ scheduledTime: Date; forwardPostId: string; replyPostId: string }> {
+    const { scheduledTime, postId: forwardPostId } = await this.scheduleForwardPost({
+      targetChannelId: params.targetChannelId,
+      forwardInfo: params.parentForwardInfo,
+      content: params.parentContent,
+    });
+
+    const baseReplyParams = {
+      targetChannelId: params.targetChannelId,
+      originalMessage: params.replyOriginalMessage,
+      forwardInfo: params.replyForwardInfo,
+      content: params.replyContent,
+      parentPostId: forwardPostId,
+      sameSlot: { slotPostId: forwardPostId, scheduledTime },
+    };
+
+    let replyPostId: string;
+    try {
+      const result =
+        params.replyAction === 'forward'
+          ? await this.scheduleForwardPost(baseReplyParams)
+          : await this.scheduleTransformPost({
+              ...baseReplyParams,
+              textHandling: params.textHandling,
+              selectedUserId: params.selectedUserId,
+              customText: params.customText,
+              textAbove: params.textAbove,
+              spoilers: params.spoilers,
+            });
+      replyPostId = result.postId;
+    } catch (error) {
+      // Don't leave an orphaned forward in the queue if scheduling its reply failed.
+      await this.repository.deletePending(forwardPostId).catch(() => {});
+      throw error;
+    }
+
+    // If the forward published before the reply was saved, settle it right away.
+    await this.repository.settleRepliesOf(forwardPostId);
+
+    return { scheduledTime, forwardPostId, replyPostId };
   }
 }

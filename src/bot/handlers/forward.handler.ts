@@ -13,8 +13,16 @@ import type { ISession } from '../../database/models/session.model.js';
 import { SessionState } from '../../shared/constants/flow-states.js';
 import { PreviewGeneratorService } from '../../core/preview/preview-generator.service.js';
 import { PreviewSenderService } from '../../core/preview/preview-sender.service.js';
-import { entitiesToHtml } from '../../utils/entities-to-html.js';
+import { entitiesToHtml, escapeHtml } from '../../utils/entities-to-html.js';
 import { toInputRichBlocks } from '../../core/sending/rich.js';
+import {
+  buildForwardBeforeReply,
+  matchesExpectedOrigin,
+  resolveExternalReply,
+  shouldInterceptExternalReply,
+} from '../../core/posting/external-reply.js';
+import { createExternalReplyDecisionKeyboard } from '../../shared/constants/external-reply-callbacks.js';
+import type { IPostingChannel } from '../../database/models/posting-channel.model.js';
 import { config } from '../../config/index.js';
 import { getUserNickname } from '../../database/models/user-nickname.model.js';
 import { getNicknameKeyboard } from '../../shared/helpers/nickname.helper.js';
@@ -386,8 +394,9 @@ content.on([
       const buffer = mediaGroupBuffers.get(mediaGroupId);
       if (buffer) clearTimeout(buffer.timeout);
       const timeout = setTimeout(() => {
-        processMediaGroup(mediaGroupId).catch((error) => {
+        processMediaGroup(mediaGroupId).catch(async (error: unknown) => {
           logger.error('Error processing media group:', error);
+          await ctx.reply(failureText(error)).catch(() => {});
         });
       }, 1000);
       mediaGroupBuffers.set(mediaGroupId, {
@@ -405,6 +414,166 @@ content.on([
     await ctx.reply(failureText(error));
   }
 });
+
+/**
+ * Matches a forwarded post (or album) from the owner against an external-reply session waiting
+ * for the original post to be forwarded. Unrelated forwards return false and flow normally.
+ */
+async function takeAsOriginalForward(ctx: Context, messages: Message[]): Promise<boolean> {
+  const userId = ctx.from?.id;
+  if (!userId || userId !== config.authorizedUserId || !messages.some((m) => !!m.forward_origin)) {
+    return false;
+  }
+
+  const sessionSvc = getSessionService();
+  const waiting = await sessionSvc.findWaitingForOriginalForward(userId).catch((error: unknown) => {
+    logger.error('Error checking for external-reply sessions waiting on original forward:', error);
+    return [];
+  });
+  if (waiting.length === 0) return false;
+
+  const sorted = messages.toSorted((a, b) => a.message_id - b.message_id);
+  const matched = waiting.find(
+    (session) =>
+      session.externalReplyExpected && matchesExpectedOrigin(sorted, session.externalReplyExpected)
+  );
+  if (!matched) return false;
+
+  const sessionId = matched._id.toString();
+  try {
+    const postingChannels = await getActivePostingChannels();
+    if (postingChannels.length === 0) {
+      await ctx.reply('⚠️ No posting channels configured. Add channels first with /addchannel.');
+      return true;
+    }
+
+    const forwardContent =
+      extractMessageContent(sorted[0], sorted.length > 1 ? sorted : undefined) ?? { type: 'text', text: '' };
+    const forwardBeforeReply = buildForwardBeforeReply(sorted, forwardContent);
+
+    await sessionSvc.updateState(sessionId, SessionState.CHANNEL_SELECT, {
+      forwardBeforeReply,
+      externalReplyExpected: undefined,
+      externalReplyPromptMessageId: undefined,
+    });
+
+    const albumCount = matched.mediaGroupMessages?.length ?? 0;
+    const subject = albumCount > 1 ? `this album (${albumCount} items)` : 'this post';
+    try {
+      await ctx.api.sendMessage(
+        matched.chatId,
+        `📍 Original received! Select target channel for ${subject}:`,
+        {
+          reply_markup: createChannelSelectKeyboard(postingChannels),
+          reply_to_message_id: matched.messageId,
+        }
+      );
+    } catch (sendError) {
+      // Restore WAITING_FOR_ORIGINAL_FORWARD so forwarding again still matches this session.
+      await sessionSvc
+        .updateState(sessionId, SessionState.WAITING_FOR_ORIGINAL_FORWARD, {
+          forwardBeforeReply: undefined,
+          externalReplyExpected: matched.externalReplyExpected,
+          externalReplyPromptMessageId: matched.externalReplyPromptMessageId,
+        })
+        .catch(() => {});
+      throw sendError;
+    }
+
+    if (matched.externalReplyPromptMessageId) {
+      await ctx.api.deleteMessage(userId, matched.externalReplyPromptMessageId).catch(() => {});
+    }
+  } catch (error) {
+    logger.error('Error attaching forwarded original post:', error);
+    await ctx.reply('❌ Something went wrong attaching the original post. Forward it again.').catch(() => {});
+  }
+  return true;
+}
+
+/**
+ * Checks whether an owner's external_reply can be sent as a real reply. When the bot isn't in
+ * the target chat (nor its channel origin), either forwards the original directly via @username
+ * or asks the owner to forward it / publish without it before scheduling.
+ * Non-owners (proposals) are left untouched so their review flow stays as it is.
+ */
+async function handleExternalReplyCheck(
+  ctx: Context,
+  primaryMessage: Message,
+  mediaGroupMessages: Message[] | undefined,
+  postingChannels: IPostingChannel[],
+  sessionSvc: SessionService
+): Promise<boolean> {
+  const userId = primaryMessage.from?.id ?? ctx.from?.id;
+  if (!shouldInterceptExternalReply(userId, config.authorizedUserId, primaryMessage) || !primaryMessage.external_reply || !userId) {
+    return false;
+  }
+
+  const botId = ctx.me?.id ?? bot.botInfo?.id;
+  if (!botId) return false;
+
+  const resolution = await resolveExternalReply(
+    ctx.api,
+    botId,
+    userId,
+    primaryMessage.external_reply,
+    (msg) => extractMessageContent(msg)
+  );
+  if (resolution.kind === 'real_reply') return false;
+
+  const session = await sessionSvc.create(userId, primaryMessage);
+  const sessionId = session._id.toString();
+  const albumUpdate = mediaGroupMessages && mediaGroupMessages.length > 1 ? { mediaGroupMessages } : {};
+  const albumCount = mediaGroupMessages?.length ?? 0;
+  const subject = albumCount > 1 ? `this album (${albumCount} items)` : 'this post';
+
+  let sentPromptId: number | undefined;
+  try {
+    if (resolution.kind === 'direct_forward') {
+      await sessionSvc.update(sessionId, {
+        ...albumUpdate,
+        forwardBeforeReply: resolution.forward,
+      });
+      await ctx.api.sendMessage(primaryMessage.chat.id, `📍 Select target channel for ${subject}:`, {
+        reply_markup: createChannelSelectKeyboard(postingChannels),
+        reply_to_message_id: primaryMessage.message_id,
+      });
+      return true;
+    }
+
+    // Move to WAITING_FOR_ORIGINAL_FORWARD before sending the buttons so a fast tap never
+    // races a stale CHANNEL_SELECT state.
+    await sessionSvc.updateState(sessionId, SessionState.WAITING_FOR_ORIGINAL_FORWARD, {
+      ...albumUpdate,
+      ...(resolution.kind === 'need_forward' ? { externalReplyExpected: resolution.expected } : {}),
+    });
+
+    const channelNote = resolution.channelTitle ? ` in <b>${escapeHtml(resolution.channelTitle)}</b>` : '';
+    const promptText =
+      resolution.kind === 'protected'
+        ? `⚠️ The original post${channelNote} has protected content and can't be forwarded.\n\n` +
+          'Publish your reply without it, or cancel?'
+        : `↩️ I can't access the original post${channelNote} to reply to or forward it.\n\n` +
+          'Forward that post here to publish it before your reply — or choose an option below:';
+
+    const promptMsg = await ctx.api.sendMessage(primaryMessage.chat.id, promptText, {
+      parse_mode: 'HTML',
+      reply_markup: createExternalReplyDecisionKeyboard(sessionId),
+      reply_to_message_id: primaryMessage.message_id,
+    });
+    sentPromptId = promptMsg.message_id;
+
+    await sessionSvc.update(sessionId, { externalReplyPromptMessageId: sentPromptId });
+  } catch (error) {
+    // Don't leave an orphaned session or dangling prompt that blocks retrying this message.
+    if (sentPromptId !== undefined) {
+      await ctx.api.deleteMessage(primaryMessage.chat.id, sentPromptId).catch(() => {});
+    }
+    await sessionSvc.complete(sessionId).catch(() => {});
+    throw error;
+  }
+
+  return true;
+}
 
 /**
  * Hands a message or album to a reply session waiting for content, before anything starts a new
@@ -442,6 +611,8 @@ async function processSingleMessage(ctx: Context, message: Message) {
   });
   if (tookLink) return;
 
+  if (await takeAsOriginalForward(ctx, [message])) return;
+
   if (await takeAsReplyContent(ctx, [message])) return;
 
   // Idempotency check: Skip if we already have a session for this message
@@ -469,6 +640,10 @@ async function processSingleMessage(ctx: Context, message: Message) {
         'Please add channels first using /addchannel command.\n' +
         'Example: /addchannel -1001234567890'
     );
+    return;
+  }
+
+  if (sessionSvc && (await handleExternalReplyCheck(ctx, message, undefined, postingChannels, sessionSvc))) {
     return;
   }
 
@@ -511,7 +686,7 @@ async function processMediaGroup(mediaGroupId: string) {
   clearTimeout(buffer.timeout);
   mediaGroupBuffers.delete(mediaGroupId);
 
-  const messages = buffer.messages;
+  const messages = buffer.messages.toSorted((a, b) => a.message_id - b.message_id);
 
   if (messages.length === 0) {
     return;
@@ -521,6 +696,20 @@ async function processMediaGroup(mediaGroupId: string) {
 
   // Use the first message as the primary message
   const primaryMessage = messages[0];
+
+  const sessionSvc = getSessionService();
+  const senderId = primaryMessage.from?.id ?? buffer.ctx.from?.id;
+  if (sessionSvc && senderId) {
+    try {
+      const existingSession = await sessionSvc.findByMessage(senderId, primaryMessage.message_id);
+      if (existingSession) {
+        logger.debug(`Session already exists for media group ${primaryMessage.message_id}, skipping duplicate processing`);
+        return;
+      }
+    } catch (error) {
+      logger.error('Error checking for existing media group session:', error);
+    }
+  }
 
   // Get available posting channels
   const postingChannels = await getActivePostingChannels();
@@ -532,6 +721,10 @@ async function processMediaGroup(mediaGroupId: string) {
         'Please add channels first using /addchannel command.\n' +
         'Example: /addchannel -1001234567890'
     );
+    return;
+  }
+
+  if (sessionSvc && (await handleExternalReplyCheck(buffer.ctx, primaryMessage, messages, postingChannels, sessionSvc))) {
     return;
   }
 
@@ -549,7 +742,6 @@ async function processMediaGroup(mediaGroupId: string) {
   // Create channel selection keyboard
   const keyboard = createChannelSelectKeyboard(postingChannels);
 
-  const sessionSvc = getSessionService();
   if (sessionSvc && primaryMessage.from?.id) {
     try {
       const session = await sessionSvc.create(primaryMessage.from.id, primaryMessage);
@@ -595,6 +787,8 @@ async function processReplyChain(ctx: Context, unsorted: Message[]) {
     await processSingleMessage(ctx, messages[0]);
     return;
   }
+
+  if (isPureAlbum && (await takeAsOriginalForward(ctx, messages))) return;
 
   // ponytail: only a forwarded album can be reply content; a forwarded thread still starts a
   // post, since a reply holds one post's content. Route threads too if that's ever wanted.

@@ -64,11 +64,23 @@ The Bot API's `schedule_date` doesn't work for channels (it posts at once), so p
 - **Errors**: a network error, 429 or Telegram 5xx leaves the post `pending`, retried every cycle for
   ~10 min. Any other error fails it at once. A failed post fails its waiting replies, and the owner is told.
   `/failed` requeues or deletes any failed post; replies that failed with their parent come back with it.
-- **Missing reply target**: a bot can reply only to a message in a chat it's a member of, public channels
-  included. A source that replied to a copy (in a discussion group, say) tries the original channel post
-  next (`replyParameters.origin`); with no target left, the post goes out without the reply link
-  (`post-publisher.service.ts`). `allow_sending_without_reply` doesn't help: Telegram ignores it for a
-  reply in another chat.
+- **Missing reply target / forward-and-reply**: a bot can reply only to a message in a chat it's a member
+  of, public channels included (`have_message_access` in Telegram's Bot API server requires membership for
+  channels and supergroups even when addressed by `@username`). When the owner sends a message with
+  `external_reply`, `resolveExternalReply` (`src/core/posting/external-reply.ts`) checks membership in the
+  replied-to chat and its channel `origin`:
+  - If the bot is a member of either, the post stays a real reply with no forward.
+  - Otherwise, if the source has a public `@username`, it probes `forwardMessage` into the owner's PM; if
+    protected content is reported, or the bot can't reach it (private channel or non-member public channel),
+    it asks the owner before scheduling to forward the original post (or tap **Publish without original** /
+    **Cancel** — no silent bare reply).
+  - Confirming schedules two posts in one slot (`scheduleForwardAndReply`): the original post as an
+    `action: 'forward'` slot holder, and the owner's post as its same-slot reply (`parentPostId`,
+    `sameSlot: true`, quote promoted to `replyQuote`). Queue, delete, shift, `/failed`, and retries handle
+    the pair without re-forwarding the original.
+  - Non-owner proposals stay untouched; already-queued posts still fall back through `replyParameters` →
+    `replyParameters.origin` → bare send in `post-publisher.service.ts` (`allow_sending_without_reply`
+    doesn't help: Telegram ignores it for a reply in another chat).
 - **Double posts**: a request that failed on our side may still have posted, so a retried post can appear
   twice. The worker accepts that. The API-level retry (`src/bot/retry-on-network-error.ts`) doesn't: it covers
   only deletes and private-chat messages, never channel posts.

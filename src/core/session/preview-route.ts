@@ -16,6 +16,7 @@ export type ScheduleRoute =
   | 'reply-together'
   | 'reply-separated'
   | 'reply-published'
+  | 'forward-and-reply'
   | 'normal';
 
 /**
@@ -75,6 +76,8 @@ export function classifyScheduleConfirm(session: ISession): ScheduleRoute {
   if (session.isReply && session.replyParentPostId) {
     return session.replyMode === 'together' ? 'reply-together' : 'reply-separated';
   }
+
+  if (session.forwardBeforeReply) return 'forward-and-reply';
 
   return 'normal';
 }
