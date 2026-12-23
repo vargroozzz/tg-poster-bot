@@ -1,20 +1,34 @@
 import { describe, it, expect, vi } from 'vitest';
 
 const slot = new Date('2026-11-26T12:00:01Z');
-vi.mock('../../../utils/time-slots.js', () => ({ findNextAvailableSlot: vi.fn(async () => slot) }));
+const findNextAvailableSlotMock = vi.fn(async () => slot);
+vi.mock('../../../utils/time-slots.js', () => ({ findNextAvailableSlot: findNextAvailableSlotMock }));
 
 const { ScheduledPostRepository, PARENT_FAILED, PARENT_DROPPED } = await import('../scheduled-post.repository.js');
 
-// Replies by parent id: p1 ← r1 ← r2, and p1 ← r3.
-const tree: Record<string, string[]> = { p1: ['r1', 'r3'], r1: ['r2'] };
+// Replies by parent id: p1 ← r1 (same-slot) ← r2 (separated), and p1 ← r3 (same-slot).
+const tree: Record<string, Array<{ id: string; sameSlot?: boolean }>> = {
+  p1: [
+    { id: 'r1', sameSlot: true },
+    { id: 'r3', sameSlot: true },
+  ],
+  r1: [{ id: 'r2' }],
+};
 
 const repoWith = (failed: object | null) => {
   const model = {
     findOne: vi.fn().mockResolvedValue(failed),
     findOneAndUpdate: vi.fn().mockResolvedValue(failed),
-    find: vi.fn(async ({ parentPostId }: { parentPostId: string }) =>
-      (tree[parentPostId] ?? []).map((id) => ({ _id: { toString: () => id } }))
-    ),
+    find: vi.fn(({ parentPostId }: { parentPostId: string }) => ({
+      sort: vi.fn().mockResolvedValue(
+        (tree[parentPostId] ?? []).map(({ id, sameSlot }) => ({
+          _id: { toString: () => id },
+          sameSlot,
+          targetChannelId: '-100123',
+        }))
+      ),
+    })),
+    updateOne: vi.fn().mockResolvedValue({}),
     updateMany: vi.fn().mockResolvedValue({}),
   };
   const repo = new ScheduledPostRepository();
@@ -31,10 +45,23 @@ describe('ScheduledPostRepository.requeueIfFailed', () => {
       { _id: 'p1', status: 'failed' },
       expect.objectContaining({ $set: { status: 'pending', scheduledTime: slot, sameSlot: false } })
     );
-    expect(model.find).toHaveBeenCalledWith({ parentPostId: 'p1', status: 'failed', error: PARENT_FAILED }, { _id: 1 });
+    expect(model.find).toHaveBeenCalledWith(
+      { parentPostId: 'p1', status: 'failed', error: PARENT_FAILED },
+      { _id: 1, sameSlot: 1, targetChannelId: 1 }
+    );
     expect(model.updateMany).toHaveBeenCalledWith({ slotPostId: 'p1', sameSlot: true }, { $set: { scheduledTime: slot } });
-    // r1, r2 (under r1) and r3 back to waiting on their parents.
-    expect(model.updateMany).toHaveBeenCalledTimes(3);
+    // r1 and r3 (same-slot) restored via updateMany with slotPostId 'p1' and scheduledTime;
+    // r2 (separated under r1) gets a free slot not before the parent's new slot via updateOne.
+    expect(findNextAvailableSlotMock).toHaveBeenCalledWith('-100123', slot);
+    expect(model.updateMany).toHaveBeenCalledWith(
+      expect.anything(),
+      { $set: { status: 'waiting_parent', scheduledTime: slot, slotPostId: 'p1' }, $unset: { error: '' } }
+    );
+    expect(model.updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: expect.anything() }),
+      { $set: { status: 'waiting_parent', scheduledTime: slot, sameSlot: false }, $unset: { error: '' } }
+    );
+    expect(model.updateMany).toHaveBeenCalledTimes(2);
   });
 
   it('does nothing to a post that is not failed', async () => {

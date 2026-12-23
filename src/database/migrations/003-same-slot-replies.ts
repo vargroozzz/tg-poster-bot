@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { ScheduledPost, QUEUED_STATUSES, WAITING_PARENT, SLOT_INDEX_NAME } from '../models/scheduled-post.model.js';
+import { ScheduledPost, QUEUED_STATUSES, WAITING_PARENT, FAILED, SLOT_INDEX_NAME } from '../models/scheduled-post.model.js';
 import type { ForwardInfo, MessageContent, TextHandling, TransformAction } from '../../types/message.types.js';
 import { logger } from '../../utils/logger.js';
 
@@ -28,7 +28,12 @@ interface LegacyEmbeddedReply {
 export async function migrateSameSlotReplies(): Promise<void> {
   const collection = mongoose.connection.collection('scheduledposts');
 
-  await collection.updateMany({ sameSlot: { $exists: false } }, { $set: { sameSlot: false } });
+  await collection.updateMany(
+    { sameSlot: { $exists: false }, status: { $in: [...QUEUED_STATUSES] } },
+    { $set: { sameSlot: false } }
+  );
+  // Release any slots still held by failed posts so repack and scheduling cannot collide with them.
+  await collection.updateMany({ status: FAILED, sameSlot: false }, { $unset: { sameSlot: '' } });
 
   const indexes = await collection.indexes();
   const legacy = indexes.find(

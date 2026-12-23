@@ -261,15 +261,27 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
 
   /**
    * Fail the replies waiting on a post that failed, and theirs in turn: none can be sent
-   * without it. Returns how many were failed.
+   * without it. Separated replies unset `sameSlot` so they leave `slot_unique` (partial
+   * filter `{ sameSlot: false }`) and free their future slot for repack and new posts.
+   * Returns how many were failed.
    */
   async failWaitingReplies(parentPostId: string, error: string): Promise<number> {
-    const children = await this.model.find({ parentPostId, status: WAITING_PARENT }, { _id: 1 });
+    const children = await this.model.find({ parentPostId, status: WAITING_PARENT }, { _id: 1, sameSlot: 1 });
     if (children.length === 0) return 0;
-    await this.model.updateMany(
-      { _id: { $in: children.map((c) => c._id) } },
-      { $set: { status: FAILED, error } }
-    );
+    const sameSlotIds = children.filter((c) => c.sameSlot === true).map((c) => c._id);
+    const separatedIds = children.filter((c) => c.sameSlot !== true).map((c) => c._id);
+    if (sameSlotIds.length > 0) {
+      await this.model.updateMany(
+        { _id: { $in: sameSlotIds } },
+        { $set: { status: FAILED, error } }
+      );
+    }
+    if (separatedIds.length > 0) {
+      await this.model.updateMany(
+        { _id: { $in: separatedIds } },
+        { $set: { status: FAILED, error }, $unset: { sameSlot: '' } }
+      );
+    }
     const nested = await Promise.all(children.map((c) => this.failWaitingReplies(c._id.toString(), error)));
     return nested.reduce((sum, n) => sum + n, children.length);
   }
@@ -292,20 +304,59 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
     );
     if (!requeued) return null;
     await this.model.updateMany({ slotPostId: postId, sameSlot: true }, { $set: { scheduledTime } });
-    await this.restoreFailedReplies(postId);
+    await this.restoreFailedReplies(postId, scheduledTime, postId);
     return scheduledTime;
   }
 
-  // The inverse of failWaitingReplies.
-  private async restoreFailedReplies(parentPostId: string): Promise<number> {
-    const children = await this.model.find({ parentPostId, status: FAILED, error: PARENT_FAILED }, { _id: 1 });
+  // The inverse of failWaitingReplies. Separated replies had their slot freed on failure,
+  // so each gets a fresh free slot not before its parent's new time. Same-slot replies
+  // adopt their restored slot holder's id and time (needed when requeueing a failed same-slot reply).
+  private async restoreFailedReplies(
+    parentPostId: string,
+    parentTime: Date,
+    slotPostId: string
+  ): Promise<number> {
+    const children = await this.model
+      .find(
+        { parentPostId, status: FAILED, error: PARENT_FAILED },
+        { _id: 1, sameSlot: 1, targetChannelId: 1 }
+      )
+      .sort({ scheduledTime: 1 });
     if (children.length === 0) return 0;
-    await this.model.updateMany(
-      { _id: { $in: children.map((c) => c._id) } },
-      { $set: { status: WAITING_PARENT }, $unset: { error: '' } }
-    );
-    const nested = await Promise.all(children.map((c) => this.restoreFailedReplies(c._id.toString())));
-    return nested.reduce((sum, n) => sum + n, children.length);
+
+    const sameSlotIds = children.filter((c) => c.sameSlot === true).map((c) => c._id);
+    const separatedChildren = children.filter((c) => c.sameSlot !== true);
+
+    if (sameSlotIds.length > 0) {
+      await this.model.updateMany(
+        { _id: { $in: sameSlotIds } },
+        { $set: { status: WAITING_PARENT, scheduledTime: parentTime, slotPostId }, $unset: { error: '' } }
+      );
+    }
+
+    // Sequential: each findNextAvailableSlot must see the slot just claimed by the previous sibling.
+    const separatedSlots = new Map<string, Date>();
+    for (const child of separatedChildren) {
+      const childId = child._id.toString();
+      const scheduledTime = await findNextAvailableSlot(child.targetChannelId, parentTime);
+      await this.model.updateOne(
+        { _id: child._id },
+        { $set: { status: WAITING_PARENT, scheduledTime, sameSlot: false }, $unset: { error: '' } }
+      );
+      separatedSlots.set(childId, scheduledTime);
+    }
+
+    let total = children.length;
+    for (const child of children) {
+      const childId = child._id.toString();
+      const ownSlot = separatedSlots.get(childId);
+      total += await this.restoreFailedReplies(
+        childId,
+        ownSlot ?? parentTime,
+        ownSlot ? childId : slotPostId
+      );
+    }
+    return total;
   }
 
   /**
