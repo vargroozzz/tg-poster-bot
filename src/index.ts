@@ -1,10 +1,10 @@
 import http from 'http';
-import { webhookCallback } from 'grammy';
 import { logger } from './utils/logger.js';
 import { config } from './config/index.js';
 import { connectDatabase, disconnectDatabase } from './database/connection.js';
 import { migrateSameSlotReplies } from './database/migrations/003-same-slot-replies.js';
 import { initBot, bot } from './bot/bot.js';
+import { createWebhookHandler, webhookSecret } from './bot/webhook.js';
 import { PostWorkerService } from './services/post-worker.service.js';
 import { DIContainer } from './shared/di/container.js';
 
@@ -66,22 +66,14 @@ async function main() {
 
     if (webhookUrl) {
       logger.info(`Setting up webhook at ${webhookUrl}${webhookPath}`);
-      await bot.api.setWebhook(`${webhookUrl}${webhookPath}`);
+      await bot.api.setWebhook(`${webhookUrl}${webhookPath}`, { secret_token: webhookSecret(config.botToken) });
     } else {
       logger.warn('No WEBHOOK_URL provided, using long polling (not recommended for production)');
     }
 
     // Start post worker for scheduled publishing
     postWorker = new PostWorkerService(bot.api);
-
-    // Only run continuous worker in local development (not on Render with cron job)
-    const useCronJob = process.env.USE_CRON_JOB === 'true';
-    if (useCronJob) {
-      logger.info('Using Render Cron Job for scheduled posts (continuous worker disabled)');
-    } else {
-      logger.info('Starting continuous post worker (local development mode)');
-      postWorker.start();
-    }
+    postWorker.start();
 
     // Start HTTP server for health checks and webhooks
     const port = process.env.PORT ?? 3000;
@@ -89,7 +81,7 @@ async function main() {
     const notFoundResponse = JSON.stringify({ error: 'Not found' });
 
     // Create webhook handler
-    const handleWebhook = webhookCallback(bot, 'http');
+    const handleWebhook = createWebhookHandler(bot);
 
     server = http.createServer(async (req, res) => {
       // Handle webhook
@@ -100,27 +92,6 @@ async function main() {
           logger.error('Error handling webhook:', error);
           res.writeHead(500);
           res.end();
-        }
-        return;
-      }
-
-      // Process scheduled posts endpoint (for Render Cron Job)
-      if (req.url === '/process-posts' && req.method === 'POST') {
-        try {
-          logger.info('Processing scheduled posts via HTTP endpoint');
-          if (postWorker) {
-            // Trigger immediate processing
-            await postWorker.processNow();
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ status: 'ok', message: 'Posts processed' }));
-          } else {
-            res.writeHead(503, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Post worker not initialized' }));
-          }
-        } catch (error) {
-          logger.error('Error processing posts:', error);
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Failed to process posts' }));
         }
         return;
       }

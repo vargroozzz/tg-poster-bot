@@ -55,7 +55,7 @@ describe('retryOnNetworkError', () => {
   // 12-16 and 12-20: the channel prompt for a forwarded post failed fast on the network.
   it('retries a send to a private chat (a prompt to the owner)', async () => {
     const prev = vi.fn().mockRejectedValueOnce(networkError()).mockResolvedValue(OK);
-    const result = run(prev, 'sendMessage', undefined, { chat_id: 468074317, text: 'x' });
+    const result = run(prev, 'sendMessage', undefined, { chat_id: 123456789, text: 'x' });
     await vi.runAllTimersAsync();
     expect(await result).toEqual(OK);
     expect(prev).toHaveBeenCalledTimes(2);

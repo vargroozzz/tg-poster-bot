@@ -975,8 +975,6 @@ that has already spun down (cron-job.org auto-disables a job after repeated fail
 
 4. **Bot uses continuous worker** (not HTTP-triggered):
    - Worker runs every 30 seconds checking for due posts
-   - No `USE_CRON_JOB` environment variable needed
-   - More reliable than HTTP-triggered approach
 
 **Benefits:**
 - ✅ Service never sleeps (pinged every 10 min)
