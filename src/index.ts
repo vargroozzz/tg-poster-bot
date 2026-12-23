@@ -5,7 +5,7 @@ import { connectDatabase, disconnectDatabase } from './database/connection.js';
 import { migrateSameSlotReplies } from './database/migrations/003-same-slot-replies.js';
 import { initBot, bot } from './bot/bot.js';
 import { createWebhookHandler, webhookSecret } from './bot/webhook.js';
-import { PostWorkerService } from './services/post-worker.service.js';
+import { PostWorkerService, SHUTDOWN_TIMEOUT_MS } from './services/post-worker.service.js';
 import { DIContainer } from './shared/di/container.js';
 
 // Import handlers to register them
@@ -133,30 +133,53 @@ async function main() {
   }
 }
 
+let isShuttingDown = false;
+
 // Graceful shutdown
 async function shutdown() {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   logger.info('Shutting down gracefully...');
 
   try {
-    // Stop post worker
-    if (postWorker) {
-      postWorker.stop();
-    }
+    // Stop new work and wait for any in-flight publish cycle and HTTP requests before closing MongoDB.
+    // Render gives 30s after SIGTERM by default; PostWorkerService bounds its wait to 25s.
+    const workerStop = postWorker ? postWorker.stop() : Promise.resolve(true);
 
     // Stop bot if running in long polling mode
-    if (!process.env.WEBHOOK_URL) {
-      await bot.stop();
-      logger.info('Bot stopped');
-    }
+    const botStop = !process.env.WEBHOOK_URL
+      ? bot.stop().then(() => {
+          logger.info('Bot stopped');
+        })
+      : Promise.resolve();
 
-    // Close HTTP server
-    if (server) {
-      await new Promise<void>((resolve) => {
-        server?.close(() => {
-          logger.info('HTTP server closed');
-          resolve();
-        });
-      });
+    // Close HTTP server (drop idle keep-alive sockets so shutdown doesn't stall)
+    const serverStop = server
+      ? new Promise<void>((resolve) => {
+          server?.close(() => {
+            logger.info('HTTP server closed');
+            resolve();
+          });
+          server?.closeIdleConnections();
+        })
+      : Promise.resolve();
+
+    // Bound the entire drain phase to SHUTDOWN_TIMEOUT_MS (25s) inside Render's 30s SIGTERM
+    // window so a hung HTTP request or polling handler can't prevent disconnectDatabase().
+    let shutdownTimer: NodeJS.Timeout | undefined;
+    try {
+      const drained = await Promise.race([
+        Promise.all([workerStop, botStop, serverStop]).then(() => true),
+        new Promise<boolean>((resolve) => {
+          shutdownTimer = setTimeout(() => resolve(false), SHUTDOWN_TIMEOUT_MS);
+        }),
+      ]);
+      if (!drained) {
+        logger.warn(`Shutdown drain exceeded ${SHUTDOWN_TIMEOUT_MS}ms; closing remaining connections`);
+        server?.closeAllConnections();
+      }
+    } finally {
+      if (shutdownTimer) clearTimeout(shutdownTimer);
     }
 
     await disconnectDatabase();

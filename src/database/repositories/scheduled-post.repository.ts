@@ -1,5 +1,18 @@
+import mongoose from 'mongoose';
 import { BaseRepository } from './base.repository.js';
-import { ScheduledPost, QUEUED_STATUSES, WAITING_PARENT, POSTED, FAILED, HOLDS_SLOT, type IScheduledPost, type PostSlot } from '../models/scheduled-post.model.js';
+import {
+  ScheduledPost,
+  PENDING,
+  PUBLISHING,
+  QUEUED_STATUSES,
+  SLOT_HOLDING_STATUSES,
+  WAITING_PARENT,
+  POSTED,
+  FAILED,
+  HOLDS_SLOT,
+  type IScheduledPost,
+  type PostSlot,
+} from '../models/scheduled-post.model.js';
 import type { RetryMetadata } from '../models/scheduled-post.model.js';
 import type { MessageContent, TextHandling, TransformAction } from '../../types/message.types.js';
 import { getPostInterval } from '../../utils/post-interval.js';
@@ -7,6 +20,8 @@ import { findNextAvailableSlot } from '../../utils/time-slots.js';
 
 export const PARENT_FAILED = 'The post it replies to failed to publish';
 export const PARENT_DROPPED = 'The post it replied to failed and was deleted';
+export const STALE_CLAIM_ERROR =
+  'Publishing was interrupted (restart or crash) — the post may or may not have gone out; check the channel before rescheduling';
 
 /**
  * Repository for scheduled posts
@@ -25,11 +40,131 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
     const now = new Date();
     return await this.model
       .find({
-        status: 'pending',
+        status: PENDING,
         scheduledTime: { $lte: now },
       })
-      .sort({ scheduledTime: 1 })
+      .sort({ scheduledTime: 1, sameSlot: 1, createdAt: 1 })
       .limit(limit);
+  }
+
+  /**
+   * Atomically claim a pending post for publishing.
+   * Returns the claimed document if this caller won the claim, or null if another
+   * worker already claimed it (or it was deleted/published meanwhile).
+   */
+  async claimPost(postId: string, now: Date = new Date()): Promise<IScheduledPost | null> {
+    return await this.model.findOneAndUpdate(
+      { _id: postId, status: PENDING },
+      { $set: { status: PUBLISHING, publishingAt: now } },
+      { new: true }
+    );
+  }
+
+  /**
+   * Release a publishing claim back to pending after a transient error so the next
+   * worker cycle retries it.
+   */
+  async releaseClaimForRetry(postId: string, retryMetadata: RetryMetadata): Promise<boolean> {
+    const updated = await this.model.findOneAndUpdate(
+      { _id: postId, status: PUBLISHING },
+      { $set: { status: PENDING, retryMetadata }, $unset: { publishingAt: '' } }
+    );
+    return updated !== null;
+  }
+
+  /**
+   * Mark a claimed post as posted and clear its publishing claim timestamp.
+   */
+  async markClaimPosted(postId: string, telegramMessageId: number, postedAt: Date = new Date()): Promise<boolean> {
+    const updated = await this.model.findOneAndUpdate(
+      { _id: postId, status: PUBLISHING },
+      {
+        $set: { status: POSTED, postedAt, telegramScheduledMessageId: telegramMessageId },
+        $unset: { publishingAt: '' },
+      }
+    );
+    return updated !== null;
+  }
+
+  /**
+   * Mark a claimed post as failed after a permanent send error (or exhausted retries).
+   * Unsets `sameSlot` on slot holders so their slot is freed for repack and new posts.
+   */
+  async markClaimFailed(
+    post: Pick<IScheduledPost, '_id' | 'sameSlot'>,
+    error: string,
+    retryMetadata?: RetryMetadata
+  ): Promise<boolean> {
+    const unset = post.sameSlot ? { publishingAt: '' } : { publishingAt: '', sameSlot: '' };
+    const set = { status: FAILED, error, ...(retryMetadata && { retryMetadata }) };
+    const updated = await this.model.findOneAndUpdate(
+      { _id: post._id, status: PUBLISHING },
+      { $set: set, $unset: unset }
+    );
+    return updated !== null;
+  }
+
+  /**
+   * Find posts whose publishing claim is older than `cutoff` (or missing/null `publishingAt`).
+   */
+  async findStalePublishing(cutoff: Date): Promise<IScheduledPost[]> {
+    return await this.model
+      .find({
+        status: PUBLISHING,
+        $or: [{ publishingAt: { $lte: cutoff } }, { publishingAt: null }],
+      })
+      .sort({ publishingAt: 1 });
+  }
+
+  /**
+   * Atomically transition a stale publishing claim to failed so it is never resent
+   * automatically and appears in /failed. Returns false if another worker already settled it.
+   */
+  async failStaleClaim(
+    post: Pick<IScheduledPost, '_id' | 'sameSlot'>,
+    cutoff: Date,
+    error: string
+  ): Promise<boolean> {
+    const unset = post.sameSlot ? { publishingAt: '' } : { publishingAt: '', sameSlot: '' };
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: post._id,
+        status: PUBLISHING,
+        $or: [{ publishingAt: { $lte: cutoff } }, { publishingAt: null }],
+      },
+      { $set: { status: FAILED, error }, $unset: unset }
+    );
+    return updated !== null;
+  }
+
+  /**
+   * Settle replies left in `waiting_parent` whose parent is already posted, failed, or deleted
+   * (e.g. after a crash between marking the parent posted and releasing its replies).
+   * Returns how many parent posts had stuck replies settled.
+   */
+  async repairStuckWaitingReplies(): Promise<number> {
+    const rawParentIds = (await this.model.distinct('parentPostId', {
+      status: WAITING_PARENT,
+      parentPostId: { $exists: true, $ne: null },
+    })) as string[];
+    const parentIds = rawParentIds.filter((id) => mongoose.isValidObjectId(id));
+    if (parentIds.length === 0) return 0;
+
+    const parents = await this.model.find(
+      { _id: { $in: parentIds } },
+      { _id: 1, status: 1 }
+    );
+    const statusById = new Map(parents.map((p) => [p._id.toString(), p.status]));
+    const activeStatuses = new Set<string>(SLOT_HOLDING_STATUSES);
+
+    const toSettle = parentIds.filter((id) => {
+      const status = statusById.get(id);
+      return !status || !activeStatuses.has(status);
+    });
+    if (toSettle.length === 0) return 0;
+
+    const outcomes = await Promise.all(toSettle.map((parentId) => this.settleRepliesOf(parentId)));
+    return outcomes.filter((outcome) => outcome !== 'waiting').length;
   }
 
   /**
@@ -51,10 +186,22 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
       .sort({ scheduledTime: 1 });
   }
 
-  /** Move a slot holder to a new time, with the same-slot replies that follow it. */
-  async moveSlot(slotPostId: string, scheduledTime: Date): Promise<void> {
-    await this.model.updateOne({ _id: slotPostId }, { $set: { scheduledTime } });
-    await this.model.updateMany({ slotPostId, sameSlot: true }, { $set: { scheduledTime } });
+  /**
+   * Move a queued slot holder to a new time, with the same-slot replies that follow it.
+   * Returns false if the post is no longer queued (e.g. claimed for publishing meanwhile).
+   */
+  async moveSlot(slotPostId: string, scheduledTime: Date): Promise<boolean> {
+    const res = await this.model.updateOne(
+      { _id: slotPostId, status: { $in: QUEUED_STATUSES } },
+      { $set: { scheduledTime } }
+    );
+    const matched = res.matchedCount ?? res.modifiedCount;
+    if (matched === 0) return false;
+    await this.model.updateMany(
+      { slotPostId, sameSlot: true, status: { $in: QUEUED_STATUSES } },
+      { $set: { scheduledTime } }
+    );
+    return true;
   }
 
   /**
@@ -179,18 +326,37 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
    * ponytail: a plain subtraction can land a post inside the sleep window; /repack fixes it.
    */
   async shiftPostsEarlier(channelId: string, afterTime: Date): Promise<void> {
-    const intervalMinutes = await getPostInterval(channelId);
-    const shift = [{ $set: { scheduledTime: { $subtract: ['$scheduledTime', intervalMinutes * 60 * 1000] } } }];
+    const intervalMs = (await getPostInterval(channelId)) * 60 * 1000;
 
-    const holders = await this.model.find(
-      { targetChannelId: channelId, status: { $in: QUEUED_STATUSES }, scheduledTime: { $gt: afterTime }, ...HOLDS_SLOT },
-      { _id: 1 }
-    );
+    const [holders, publishing] = await Promise.all([
+      this.model
+        .find(
+          { targetChannelId: channelId, status: { $in: QUEUED_STATUSES }, scheduledTime: { $gt: afterTime }, ...HOLDS_SLOT },
+          { _id: 1, scheduledTime: 1 }
+        )
+        .sort({ scheduledTime: 1 }),
+      this.model.find(
+        { targetChannelId: channelId, status: PUBLISHING, scheduledTime: { $gt: afterTime }, ...HOLDS_SLOT },
+        { scheduledTime: 1 }
+      ),
+    ]);
     if (holders.length === 0) return;
-    const ids = holders.map((h) => h._id);
-    await this.model.updateMany({ _id: { $in: ids } }, shift);
-    // Their same-slot replies, in whatever channel, keep the time of the post they follow.
-    await this.model.updateMany({ sameSlot: true, slotPostId: { $in: ids.map(String) } }, shift);
+
+    // Move earliest-first through moveSlot so a post that becomes 'publishing' mid-shift is
+    // never moved (nor its followers desynced), and no later post collides with a held slot.
+    const blockedSlots = new Set(publishing.map((p) => p.scheduledTime.getTime()));
+    for (const holder of holders) {
+      const oldMs = holder.scheduledTime.getTime();
+      const target = new Date(oldMs - intervalMs);
+      if (blockedSlots.has(target.getTime())) {
+        blockedSlots.add(oldMs);
+        continue;
+      }
+      const moved = await this.moveSlot(holder._id.toString(), target);
+      if (!moved) {
+        blockedSlots.add(oldMs);
+      }
+    }
   }
 
   /**
@@ -298,8 +464,8 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
     const requeued = await this.model.findOneAndUpdate(
       { _id: postId, status: FAILED },
       {
-        $set: { status: 'pending', scheduledTime, sameSlot: false },
-        $unset: { error: '', retryMetadata: '', slotPostId: '' },
+        $set: { status: PENDING, scheduledTime, sameSlot: false },
+        $unset: { error: '', retryMetadata: '', slotPostId: '', publishingAt: '' },
       }
     );
     if (!requeued) return null;
@@ -433,7 +599,7 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
   /** The same-slot replies released by their published parent, in the order they were added. */
   async findDueSameSlotReplies(parentPostId: string): Promise<IScheduledPost[]> {
     return await this.model
-      .find({ parentPostId, sameSlot: true, status: 'pending', scheduledTime: { $lte: new Date() } })
+      .find({ parentPostId, sameSlot: true, status: PENDING, scheduledTime: { $lte: new Date() } })
       .sort({ createdAt: 1 });
   }
 

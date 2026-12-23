@@ -23,7 +23,8 @@ export interface IScheduledPost extends Document {
   textAbove?: boolean;
   // Spoiler state per album position; see core/sending/spoilers.ts.
   spoilers?: boolean[];
-  status: 'pending' | 'posted' | 'failed' | 'waiting_parent';
+  status: 'pending' | 'publishing' | 'posted' | 'failed' | 'waiting_parent';
+  publishingAt?: Date;
   postedAt?: Date;
   error?: string;
   retryMetadata?: RetryMetadata;
@@ -133,9 +134,12 @@ const scheduledPostSchema = new Schema<IScheduledPost>({
   spoilers: { type: [Boolean], default: undefined },
   status: {
     type: String,
-    enum: ['pending', 'posted', 'failed', 'waiting_parent'],
+    enum: ['pending', 'publishing', 'posted', 'failed', 'waiting_parent'],
     default: 'pending',
     index: true,
+  },
+  publishingAt: {
+    type: Date,
   },
   postedAt: {
     type: Date,
@@ -178,13 +182,20 @@ const scheduledPostSchema = new Schema<IScheduledPost>({
   },
 });
 
-// Statuses that still hold a slot in the queue: 'pending' and separated replies waiting on
-// their parent. Anything that occupies a slot must be counted here, or slot allocation hands
-// the same slot out twice and the unique index below rejects the insert.
+// Statuses that are still queued and editable/deletable/movable: 'pending' and replies
+// waiting on their parent. A post being published ('publishing') is excluded so it can't
+// be edited, deleted, moved or attached to as a same-slot parent while in flight.
+export const PENDING = 'pending' as const;
+export const PUBLISHING = 'publishing' as const;
 export const WAITING_PARENT = 'waiting_parent' as const;
 export const POSTED = 'posted' as const;
 export const FAILED = 'failed' as const;
-export const QUEUED_STATUSES = ['pending', WAITING_PARENT] as const;
+export const QUEUED_STATUSES = [PENDING, WAITING_PARENT] as const;
+
+// Statuses that still occupy a slot in the channel's queue. Includes 'publishing' so slot
+// allocation never hands out a slot held by a post currently being sent (which keeps
+// sameSlot: false in the unique slot index).
+export const SLOT_HOLDING_STATUSES = [PENDING, WAITING_PARENT, PUBLISHING] as const;
 
 /** Whether the post is still in the queue: not yet published, failed or gone. */
 export const isQueued = (post: Pick<IScheduledPost, 'status'>): boolean =>

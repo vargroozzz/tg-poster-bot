@@ -1,5 +1,12 @@
 import mongoose from 'mongoose';
-import { ScheduledPost, QUEUED_STATUSES, WAITING_PARENT, FAILED, SLOT_INDEX_NAME } from '../models/scheduled-post.model.js';
+import {
+  ScheduledPost,
+  QUEUED_STATUSES,
+  SLOT_HOLDING_STATUSES,
+  WAITING_PARENT,
+  FAILED,
+  SLOT_INDEX_NAME,
+} from '../models/scheduled-post.model.js';
 import type { ForwardInfo, MessageContent, TextHandling, TransformAction } from '../../types/message.types.js';
 import { logger } from '../../utils/logger.js';
 
@@ -29,7 +36,7 @@ export async function migrateSameSlotReplies(): Promise<void> {
   const collection = mongoose.connection.collection('scheduledposts');
 
   await collection.updateMany(
-    { sameSlot: { $exists: false }, status: { $in: [...QUEUED_STATUSES] } },
+    { sameSlot: { $exists: false }, status: { $in: [...SLOT_HOLDING_STATUSES] } },
     { $set: { sameSlot: false } }
   );
   // Release any slots still held by failed posts so repack and scheduling cannot collide with them.

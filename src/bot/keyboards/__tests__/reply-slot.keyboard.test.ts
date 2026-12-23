@@ -7,7 +7,8 @@ describe('offersSameSlot', () => {
     expect(offersSameSlot({ status: 'waiting_parent' })).toBe(true);
   });
 
-  it('skips the step once the parent has gone out: it has no slot left to share', () => {
+  it('skips the step once the parent is publishing or has gone out: it has no slot left to share', () => {
+    expect(offersSameSlot({ status: 'publishing' })).toBe(false);
     expect(offersSameSlot({ status: 'posted' })).toBe(false);
     expect(offersSameSlot({ status: 'failed' })).toBe(false);
   });

@@ -47,7 +47,7 @@ class RefusingFakePostRepository {
       .map((h) => ({ ...h }));
   }
 
-  async moveSlot(slotPostId: string, scheduledTime: Date): Promise<void> {
+  async moveSlot(slotPostId: string, scheduledTime: Date): Promise<boolean> {
     this.moveCalls.push({ slotPostId, scheduledTime });
     const target = this.holders.find((h) => h._id === slotPostId);
     if (!target) {
@@ -70,6 +70,7 @@ class RefusingFakePostRepository {
         reply.scheduledTime = scheduledTime;
       }
     }
+    return true;
   }
 }
 

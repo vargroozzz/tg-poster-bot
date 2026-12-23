@@ -19,6 +19,7 @@ interface StoredPost {
   textAbove?: boolean;
   spoilers?: boolean[];
   status: IScheduledPost['status'];
+  publishingAt?: Date;
   postedAt?: Date;
   error?: string;
   retryMetadata?: IScheduledPost['retryMetadata'];
@@ -66,23 +67,12 @@ vi.mock('../../../services/transformer.service.js', () => ({
 }));
 
 vi.mock('../../../database/models/scheduled-post.model.js', () => ({
+  PENDING: 'pending',
+  PUBLISHING: 'publishing',
   WAITING_PARENT: 'waiting_parent',
   POSTED: 'posted',
   FAILED: 'failed',
-  ScheduledPost: {
-    find: vi.fn().mockImplementation((query: { status?: string; scheduledTime?: { $lte: Date } }) => ({
-      sort: () => ({
-        limit: () =>
-          Promise.resolve(
-            store.filter(
-              (p) =>
-                (!query.status || p.status === query.status) &&
-                (!query.scheduledTime || p.scheduledTime <= query.scheduledTime.$lte)
-            )
-          ),
-      }),
-    })),
-  },
+  ScheduledPost: {},
 }));
 
 const mockRepoMethods = {
@@ -134,11 +124,53 @@ const mockRepoMethods = {
       store.filter((p) => p.parentPostId === parentPostId && p.sameSlot && p.status === 'pending')
     )
   ),
+  findDuePosts: vi.fn().mockImplementation((limit: number = 10) => {
+    const now = new Date();
+    return Promise.resolve(
+      store.filter((p) => p.status === 'pending' && p.scheduledTime <= now).slice(0, limit)
+    );
+  }),
+  claimPost: vi.fn().mockImplementation((postId: string, now: Date = new Date()) => {
+    const doc = store.find((p) => p._id === postId && p.status === 'pending');
+    if (!doc) return Promise.resolve(null);
+    doc.status = 'publishing';
+    doc.publishingAt = now;
+    return Promise.resolve(doc);
+  }),
+  releaseClaimForRetry: vi.fn().mockImplementation((postId: string, retryMetadata: StoredPost['retryMetadata']) => {
+    const doc = store.find((p) => p._id === postId && p.status === 'publishing');
+    if (!doc) return Promise.resolve(false);
+    doc.status = 'pending';
+    doc.retryMetadata = retryMetadata;
+    delete doc.publishingAt;
+    return Promise.resolve(true);
+  }),
+  markClaimPosted: vi.fn().mockImplementation((postId: string, telegramMessageId: number, postedAt: Date = new Date()) => {
+    const doc = store.find((p) => p._id === postId && p.status === 'publishing');
+    if (!doc) return Promise.resolve(false);
+    doc.status = 'posted';
+    doc.postedAt = postedAt;
+    doc.telegramScheduledMessageId = telegramMessageId;
+    delete doc.publishingAt;
+    return Promise.resolve(true);
+  }),
+  markClaimFailed: vi.fn().mockImplementation((post: Pick<StoredPost, '_id'>, error: string) => {
+    const doc = store.find((p) => p._id === post._id && p.status === 'publishing');
+    if (!doc) return Promise.resolve(false);
+    doc.status = 'failed';
+    doc.error = error;
+    delete doc.publishingAt;
+    return Promise.resolve(true);
+  }),
+  findStalePublishing: vi.fn().mockResolvedValue([]),
+  failStaleClaim: vi.fn().mockResolvedValue(false),
+  repairStuckWaitingReplies: vi.fn().mockResolvedValue(0),
   failWaitingReplies: vi.fn().mockResolvedValue(0),
 };
 
 vi.mock('../../../database/repositories/scheduled-post.repository.js', () => ({
   PARENT_FAILED: 'The post it replies to failed to publish',
+  STALE_CLAIM_ERROR: 'Publishing was interrupted',
   ScheduledPostRepository: vi.fn().mockImplementation(() => mockRepoMethods),
 }));
 

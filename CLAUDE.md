@@ -81,9 +81,18 @@ The Bot API's `schedule_date` doesn't work for channels (it posts at once), so p
   - Non-owner proposals stay untouched; already-queued posts still fall back through `replyParameters` →
     `replyParameters.origin` → bare send in `post-publisher.service.ts` (`allow_sending_without_reply`
     doesn't help: Telegram ignores it for a reply in another chat).
-- **Double posts**: a request that failed on our side may still have posted, so a retried post can appear
-  twice. The worker accepts that. The API-level retry (`src/bot/retry-on-network-error.ts`) doesn't: it covers
-  only deletes and private-chat messages, never channel posts.
+- **Double posts**: each due post (and each same-slot reply) is atomically claimed (`pending → publishing`
+  with `publishingAt`) before sending, so overlapping instances during a deploy never publish the same post
+  twice, and a post in flight cannot be edited, deleted, or moved while its slot stays held. After a send
+  succeeds, writing `posted` is retried on transient DB errors without ever resending; on shutdown the worker
+  waits up to 25 s (within Render's 30 s SIGTERM window) for the running cycle before MongoDB closes. A stale
+  claim (> 5 min, past deploy overlap) is never resent automatically: it moves to `failed` (with its waiting
+  replies) and the owner is told it may or may not have gone out so they can check the channel before using
+  `/failed`. Each cycle also repairs `waiting_parent` replies left behind if a crash happened after their parent
+  was marked `posted`. A transient send error (network, 429, 5xx) releases the claim back to `pending` so it
+  can still retry for ~10 min, so a request that timed out after reaching Telegram can still double-post in
+  that rare case. The API-level retry (`src/bot/retry-on-network-error.ts`) covers only deletes and
+  private-chat messages, never channel posts.
 
 ### Attribution
 
@@ -219,8 +228,8 @@ message kind, sent with `sendRichMessage`; captions can't hold them. The bot use
 ### Post status
 
 ```
-waiting_parent → pending → posted
-       └────────────┴────→ failed → pending (/failed)
+waiting_parent → pending ⇄ publishing → posted
+       └────────────┴──────────┴──────→ failed → pending (/failed)
 ```
 
 ## Pitfalls

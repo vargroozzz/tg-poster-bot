@@ -6,6 +6,10 @@ describe('editEntryBlocker', () => {
     expect(editEntryBlocker({ status: 'posted' }, 1)).toMatch(/already published/);
   });
 
+  it('blocks a post currently being published', () => {
+    expect(editEntryBlocker({ status: 'publishing' }, 1)).toMatch(/being published/);
+  });
+
   // ✅ Schedule on its edit puts it back in the queue (see /failed).
   it('lets a failed post through', () => {
     expect(editEntryBlocker({ status: 'failed' }, 1)).toBeUndefined();

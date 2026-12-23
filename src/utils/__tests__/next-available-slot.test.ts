@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const latestPending = vi.fn();
+const findOneMock = vi.fn(() => ({ sort: latestPending }));
 vi.mock('../../database/models/scheduled-post.model.js', () => ({
-  ScheduledPost: { findOne: () => ({ sort: latestPending }) },
-  QUEUED_STATUSES: ['pending', 'waiting_parent'],
+  ScheduledPost: { findOne: findOneMock },
+  SLOT_HOLDING_STATUSES: ['pending', 'waiting_parent', 'publishing'],
   HOLDS_SLOT: { sameSlot: { $ne: true } },
 }));
 vi.mock('../sleep-window.js', () => ({ getSleepWindow: async () => null, skipSleepWindow: (d: Date) => d }));
@@ -35,8 +36,13 @@ describe('findNextAvailableSlot, notBefore', () => {
     expect(await findNextAvailableSlot('-100', kyiv(9, 0, 1))).toEqual(kyiv(10, 30, 1));
   });
 
-  it('still queues after the channel’s latest post', async () => {
+  it('still queues after the channel’s latest post (including publishing)', async () => {
     latestPending.mockResolvedValue({ scheduledTime: kyiv(16, 0, 1) });
     expect(await findNextAvailableSlot('-100', kyiv(14, 0, 1))).toEqual(kyiv(16, 30, 1));
+    expect(findOneMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: { $in: ['pending', 'waiting_parent', 'publishing'] },
+      })
+    );
   });
 });

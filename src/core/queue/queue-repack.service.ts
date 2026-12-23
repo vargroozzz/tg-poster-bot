@@ -83,17 +83,46 @@ export class QueueRepackService {
       }
     }
 
+    // If a post transitions to 'publishing' mid-repack, moveSlot skips it and leaves its old
+    // slot occupied; track blocked times so no subsequent move collides on slot_unique.
+    const blockedSlots = new Set<number>();
+    let movedCount = 0;
+
     for (let k = later.length - 1; k >= 0; k--) {
       const i = later[k];
-      await this.repository.moveSlot(posts[i]._id.toString(), newTimes[i]);
+      const oldMs = posts[i].scheduledTime.getTime();
+      const targetMs = newTimes[i].getTime();
+      if (blockedSlots.has(targetMs)) {
+        blockedSlots.add(oldMs);
+        continue;
+      }
+      const moved = await this.repository.moveSlot(posts[i]._id.toString(), newTimes[i]);
+      if (moved) {
+        movedCount += 1;
+      } else {
+        blockedSlots.add(oldMs);
+      }
     }
     for (const i of earlier) {
-      await this.repository.moveSlot(posts[i]._id.toString(), newTimes[i]);
+      const oldMs = posts[i].scheduledTime.getTime();
+      const targetMs = newTimes[i].getTime();
+      if (blockedSlots.has(targetMs)) {
+        blockedSlots.add(oldMs);
+        continue;
+      }
+      const moved = await this.repository.moveSlot(posts[i]._id.toString(), newTimes[i]);
+      if (moved) {
+        movedCount += 1;
+      } else {
+        blockedSlots.add(oldMs);
+      }
     }
 
+    const unchanged = posts.length - later.length - earlier.length;
+    const repacked = movedCount + unchanged;
     logger.info(
-      `Repacked ${posts.length} posts for channel ${channelId} to ${intervalMinutes}-min intervals`
+      `Repacked ${repacked} posts for channel ${channelId} to ${intervalMinutes}-min intervals`
     );
-    return posts.length;
+    return repacked;
   }
 }

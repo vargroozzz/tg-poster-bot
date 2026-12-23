@@ -41,10 +41,9 @@ export class QueueService {
 
     const { targetChannelId: channelId, scheduledTime: deletedTime } = post;
 
-    // Conditional on the post still being pending: a post the worker published while the
-    // user sat in the queue or the edit flow must not be erased, nor its successors shifted.
-    // ponytail: the worker flips to 'posted' only after sending, so a post going out right
-    // now still reads pending — claim posts up front if that window ever bites.
+    // Conditional on the post still being queued: a post the worker claimed ('publishing')
+    // or published while the user sat in the queue or edit flow must not be erased, nor its
+    // successors shifted.
     if (!(await this.repository.deletePending(postId))) return null;
 
     if (keepReplies) {
