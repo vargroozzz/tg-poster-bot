@@ -7,8 +7,11 @@ import { bot } from '../bot.js';
 import {
   getActivePostingChannels,
   addPostingChannel,
+  findPostingChannel,
   removePostingChannel,
 } from '../../database/models/posting-channel.model.js';
+import { channelLabel } from '../../shared/helpers/channel.helper.js';
+import { createRemoveChannelConfirmKeyboard } from '../keyboards/remove-channel.keyboard.js';
 import {
   setUserNickname,
   removeUserNickname,
@@ -184,12 +187,30 @@ bot.command('removechannel', async (ctx: Context) => {
   }
 
   try {
-    const removed = await removePostingChannel(channelId);
-    if (removed) {
-      await ctx.reply(`✅ Channel ${channelId} removed from posting channels.`);
-    } else {
+    const channel = await findPostingChannel(channelId);
+    if (!channel) {
       await ctx.reply(`⚠️ Channel ${channelId} was not found in posting channels.`);
+      return;
     }
+
+    const queuedCount = await new ScheduledPostRepository().countPendingByChannel(channelId);
+    if (queuedCount === 0) {
+      const removed = await removePostingChannel(channelId);
+      if (removed) {
+        await ctx.reply(`✅ Channel ${channelId} removed from posting channels.`);
+      } else {
+        await ctx.reply(`⚠️ Channel ${channelId} was not found in posting channels.`);
+      }
+      return;
+    }
+
+    const label = channelLabel(channel);
+    const channelText = label === channelId ? channelId : `${label} (${channelId})`;
+    const postsWord = queuedCount === 1 ? '1 queued post' : `${queuedCount} queued posts`;
+    await ctx.reply(
+      `⚠️ ${channelText} has ${postsWord}.\n\nRemove the channel and delete its queued posts?`,
+      { reply_markup: createRemoveChannelConfirmKeyboard(channelId, queuedCount) }
+    );
   } catch (error) {
     logger.error('Error removing posting channel:', error);
     await ctx.reply('❌ Error removing channel. Please try again.');

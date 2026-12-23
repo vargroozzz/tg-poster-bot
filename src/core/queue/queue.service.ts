@@ -31,10 +31,11 @@ export class QueueService {
   /**
    * keepReplies: the caller re-points the replies waiting on this post itself (a channel move).
    * dropSameSlot: delete the same-slot replies under it too, rather than keep them.
+   * skipShift: do not shift later posts in the same channel earlier (used when deleting a whole channel queue).
    */
   async deleteAndCascade(
     postId: string,
-    { keepReplies = false, dropSameSlot = false } = {}
+    { keepReplies = false, dropSameSlot = false, skipShift = false } = {}
   ): Promise<{ channelId: string; deletedTime: Date; keptReplies: number; droppedReplies: number } | null> {
     const post = await this.repository.findById(postId);
     if (!post) return null;
@@ -47,7 +48,7 @@ export class QueueService {
     if (!(await this.repository.deletePending(postId))) return null;
 
     if (keepReplies) {
-      if (!post.sameSlot) await this.repository.shiftPostsEarlier(channelId, deletedTime);
+      if (!skipShift && !post.sameSlot) await this.repository.shiftPostsEarlier(channelId, deletedTime);
       logger.info(`Deleted post ${postId} for a move`);
       return { channelId, deletedTime, keptReplies: 0, droppedReplies: 0 };
     }
@@ -68,7 +69,7 @@ export class QueueService {
       post.sameSlot || dropSameSlot
         ? null
         : await settle('promote the same-slot replies', () => this.repository.promoteSameSlotReplies(post), undefined);
-    if (!post.sameSlot && heir !== undefined && heir?.targetChannelId !== channelId) {
+    if (!skipShift && !post.sameSlot && heir !== undefined && heir?.targetChannelId !== channelId) {
       await this.repository.shiftPostsEarlier(channelId, deletedTime);
     }
 
@@ -81,6 +82,21 @@ export class QueueService {
 
     logger.info(`Deleted post ${postId} (${keptReplies} repl${keptReplies === 1 ? 'y' : 'ies'} kept, ${dropped.length} dropped)`);
     return { channelId, deletedTime, keptReplies, droppedReplies: dropped.length };
+  }
+
+  /**
+   * Delete all currently queued posts for a channel, reusing deleteAndCascade so replies
+   * in other channels waiting on them (same-slot or separated) are promoted and released
+   * rather than lost or left stuck. Posts in 'publishing' are never touched.
+   * Returns the number of posts actually deleted.
+   */
+  async deleteChannelQueue(channelId: string): Promise<number> {
+    const posts = await this.repository.findQueuedByChannel(channelId);
+    return await posts.reduce(
+      async (countPromise, post) =>
+        (await countPromise) + ((await this.deleteAndCascade(post._id.toString(), { skipShift: true })) ? 1 : 0),
+      Promise.resolve(0)
+    );
   }
 
   private async getSourceLabel(post: IScheduledPost): Promise<string> {

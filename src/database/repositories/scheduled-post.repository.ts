@@ -320,6 +320,17 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
   }
 
   /**
+   * Find all queued posts (pending and waiting_parent, including same-slot replies)
+   * scheduled for a channel. Same-slot replies come first so deleting the whole queue
+   * doesn't needlessly promote a reply in the same channel only to delete it next.
+   */
+  async findQueuedByChannel(channelId: string): Promise<IScheduledPost[]> {
+    return await this.model
+      .find({ targetChannelId: channelId, status: { $in: QUEUED_STATUSES } })
+      .sort({ sameSlot: -1, scheduledTime: 1, createdAt: 1 });
+  }
+
+  /**
    * Close the gap left by a deleted post: pull every later post of the channel back by one
    * slot. The shift must use the channel's own interval — a fixed 30 minutes would land a
    * 15-minute queue in the past and a 60-minute queue on top of the deleted slot.

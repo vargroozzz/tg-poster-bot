@@ -59,6 +59,10 @@ export async function addPostingChannel(
   );
 }
 
+export async function findPostingChannel(channelId: string): Promise<IPostingChannel | null> {
+  return await PostingChannel.findOne({ channelId });
+}
+
 export async function removePostingChannel(channelId: string): Promise<boolean> {
   const result = await PostingChannel.deleteOne({ channelId });
   return result.deletedCount > 0;
