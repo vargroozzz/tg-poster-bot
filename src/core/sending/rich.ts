@@ -30,6 +30,7 @@ function convert(blocks: RichBlock[]): OutRichBlock[] {
       case 'list':
         return [{ ...block, items: block.items.map(({ label: _label, blocks: inner, ...item }) => ({ ...item, blocks: convert(inner) })) }];
       case 'blockquote':
+      case 'expandable_blockquote':
       case 'collage':
       case 'slideshow':
       case 'details':
@@ -179,10 +180,10 @@ function close(node: Node, parentTag: string): Child {
       return { block: { type: 'pre', text: plain(text), ...(node.attrs.language ? { language: node.attrs.language } : {}) } };
     case 'blockquote':
       return {
-        block:
-          'expandable' in node.attrs
-            ? { type: 'expandable_blockquote', text }
-            : { type: 'blockquote', blocks: toBlocks(node.children) },
+        block: {
+          type: 'expandable' in node.attrs ? 'expandable_blockquote' : 'blockquote',
+          blocks: toBlocks(node.children),
+        },
       };
     case 'code':
       // <pre><code>: the pre block already is the code.

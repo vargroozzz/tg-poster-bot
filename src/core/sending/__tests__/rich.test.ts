@@ -25,7 +25,7 @@ describe('htmlToRichBlocks', () => {
     ).toEqual([
       { type: 'paragraph', text: 'intro' },
       { type: 'blockquote', blocks: [{ type: 'paragraph', text: 'q' }] },
-      { type: 'expandable_blockquote', text: 'long' },
+      { type: 'expandable_blockquote', blocks: [{ type: 'paragraph', text: 'long' }] },
       { type: 'pre', text: 'a < b', language: 'ts' },
       { type: 'paragraph', text: 'outro' },
     ]);
@@ -103,6 +103,51 @@ describe('toInputRichBlocks', () => {
       { type: 'paragraph', text: ['hi ', { type: 'bold', text: { type: 'custom_emoji', custom_emoji_id: '1', alternative_text: '👍' } }] },
     ] as unknown as RichBlock[];
     expect(toInputRichBlocks(received)).toEqual([{ type: 'paragraph', text: ['hi ', { type: 'bold', text: '👍' }] }]);
+  });
+
+  it('converts nested media and list items inside an expandable_blockquote', () => {
+    const received = [
+      {
+        type: 'expandable_blockquote',
+        blocks: [
+          { type: 'photo', photo: [{ file_id: 'small' }, { file_id: 'big' }], has_spoiler: true },
+          {
+            type: 'list',
+            items: [
+              {
+                label: '1.',
+                blocks: [
+                  { type: 'paragraph', text: 'item' },
+                  { type: 'video', video: { file_id: 'v1' } },
+                ],
+              },
+            ],
+          },
+        ],
+        credit: 'Author',
+      },
+    ] as unknown as RichBlock[];
+
+    expect(toInputRichBlocks(received)).toEqual([
+      {
+        type: 'expandable_blockquote',
+        blocks: [
+          { type: 'photo', photo: { type: 'photo', media: 'big', has_spoiler: true } },
+          {
+            type: 'list',
+            items: [
+              {
+                blocks: [
+                  { type: 'paragraph', text: 'item' },
+                  { type: 'video', video: { type: 'video', media: 'v1', has_spoiler: undefined } },
+                ],
+              },
+            ],
+          },
+        ],
+        credit: 'Author',
+      },
+    ]);
   });
 });
 

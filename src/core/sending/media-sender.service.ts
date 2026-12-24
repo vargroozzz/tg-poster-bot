@@ -1,10 +1,9 @@
 import { Api, GrammyError } from 'grammy';
-import type { InputRichBlock, Message } from 'grammy/types';
+import type { InputRichBlock, Message, ReplyParameters } from 'grammy/types';
 import type {
   MessageContent,
   MediaGroupItem,
   ReplyQuote,
-  RichQuoteReplyParameters,
 } from '../../types/message.types.js';
 import { htmlToRichBlocks, mediaBlock, collageBlock } from './rich.js';
 
@@ -21,7 +20,7 @@ export const toReplyParameters = ({
   chatId,
   messageId,
   quote,
-}: ReplyParams): RichQuoteReplyParameters => ({
+}: ReplyParams): ReplyParameters => ({
   message_id: messageId,
   chat_id: chatId,
   ...(quote ? { ...quoteFields(quote), quote_position: quote.position } : {}),
