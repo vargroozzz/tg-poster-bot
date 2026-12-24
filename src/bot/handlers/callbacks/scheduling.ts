@@ -28,6 +28,7 @@ import { PostSchedulerService } from '../../../core/posting/post-scheduler.servi
 import { config } from '../../../config/index.js';
 import {
   canAcceptProposal,
+  isOwnSessionOrOwner,
   MAX_PENDING_PROPOSALS,
 } from '../../../core/proposals/proposal.js';
 import {
@@ -122,6 +123,9 @@ function transitionCallback(
 
       const session = await getPendingForward(ctx.from?.id ?? 0, originalMessage.message_id);
       if (!session) {
+        // In a group, "expired" would replace someone else's live prompt.
+        const fromId = ctx.from?.id;
+        if (fromId !== config.authorizedUserId && originalMessage.from?.id !== fromId) return;
         await ErrorMessages.sessionExpired(ctx);
         return;
       }
@@ -171,6 +175,18 @@ function previewCallback(
       const session = await sessionSvc.findById(sessionKey);
       if (!session) {
         await ctx.reply('Session expired. Please forward the message again.');
+        return;
+      }
+
+      // The session id comes from callback data: a non-owner may act only on their own.
+      if (!isOwnSessionOrOwner(session, ctx.from?.id, config.authorizedUserId)) {
+        logger.warn(`Preview callback from user ${ctx.from?.id} on another user's session ${sessionKey} refused`);
+        return;
+      }
+
+      // Edit and reply sessions change the queue without the owner's review: never a proposer's.
+      if (ctx.from?.id !== config.authorizedUserId && classifyScheduleConfirm(session) !== 'normal') {
+        logger.warn(`Preview callback from user ${ctx.from?.id} on owner-only session ${sessionKey} refused`);
         return;
       }
 

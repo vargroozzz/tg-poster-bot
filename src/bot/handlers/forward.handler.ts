@@ -24,6 +24,7 @@ import {
 import { createExternalReplyDecisionKeyboard } from '../../shared/constants/external-reply-callbacks.js';
 import type { IPostingChannel } from '../../database/models/posting-channel.model.js';
 import { config } from '../../config/index.js';
+import { BATCH_CALLBACK_PATTERN, BATCH_SEPARATE, BATCH_TOGETHER } from '../../shared/constants/batch-callbacks.js';
 import { getUserNickname } from '../../database/models/user-nickname.model.js';
 import { getNicknameKeyboard } from '../../shared/helpers/nickname.helper.js';
 import {
@@ -150,8 +151,6 @@ const mediaGroupBuffers = new Map<string, MediaGroupBuffer>();
 // on forwards (external_reply is always null), so arrival time is the only grouping signal.
 const BURST_WINDOW_MS = 1000;
 const PENDING_BATCH_TTL_MS = 60 * 60 * 1000;
-const BATCH_TOGETHER = 'batch_together';
-const BATCH_SEPARATE = 'batch_separate';
 
 interface BurstBuffer {
   messages: Message[];
@@ -230,7 +229,7 @@ async function flushBurst(userId: number): Promise<void> {
   });
 }
 
-bot.callbackQuery(new RegExp(`^(${BATCH_TOGETHER}|${BATCH_SEPARATE}):(\\d+)_(\\d+)$`), async (ctx) => {
+bot.callbackQuery(BATCH_CALLBACK_PATTERN, async (ctx) => {
   const [, choice, ownerId, firstId] = ctx.match;
   await ctx.answerCallbackQuery();
   if (String(ctx.from.id) !== ownerId) return;

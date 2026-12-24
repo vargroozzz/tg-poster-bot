@@ -117,9 +117,11 @@ Built in `src/core/attribution/attribution.ts`, for transformed posts only:
 
 A non-owner sets a name with `/setnickname` and sends content through the same flow; confirming hands the preview
 to the owner. Until the owner has confirmed the nickname, a proposer can have 3 proposals pending. Non-owners get only
-the commands in `NON_OWNER_COMMANDS`.
+the commands in `NON_OWNER_COMMANDS` and the buttons in `NON_OWNER_CALLBACK_PATTERNS`; the gate refuses every
+other callback, so a new button is owner-only until its pattern is added there. An allowed callback that loads a
+session by id must also check `isOwnSessionOrOwner`.
 
-**Files:** `src/core/proposals/proposal.ts`, `src/bot/bot.ts` (command gate), `handoffToOwner` in
+**Files:** `src/core/proposals/proposal.ts`, `src/bot/auth-gate.ts` (command and callback gate), `handoffToOwner` in
 `src/bot/handlers/callbacks/scheduling.ts`
 
 ### Replies to Queued Posts

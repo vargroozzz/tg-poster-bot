@@ -1,3 +1,5 @@
+import { BATCH_CALLBACK_PATTERN } from '../../shared/constants/batch-callbacks.js';
+
 export type NicknameStatus = 'confirmed' | 'unconfirmed';
 
 // Max un-reviewed proposals an unconfirmed proposer may have outstanding at once.
@@ -5,6 +7,30 @@ export const MAX_PENDING_PROPOSALS = 3;
 
 // Commands a non-owner may invoke. Every other command is owner-only.
 export const NON_OWNER_COMMANDS: readonly string[] = ['start', 'help', 'setnickname'];
+
+// Callbacks a non-owner's proposal can show, from content to handoff. Every other callback
+// (queue, edit, sleep, interval, remove-channel, add-reply, reply slot, external reply,
+// nickname choice, and any new button) is owner-only by default.
+export const NON_OWNER_CALLBACK_PATTERNS: readonly RegExp[] = [
+  BATCH_CALLBACK_PATTERN, // burst of forwards: forward.handler.ts flushBurst
+  /^select_channel:[^:]+$/, // channel-select.keyboard.ts
+  /^action:(quick|transform|forward)$/, // forward-action.keyboard.ts
+  /^text:(keep|remove|quote)$/, // text-handling.keyboard.ts
+  /^custom_text:add$/, // text-handling.keyboard.ts
+  /^custom_text:preset:[^:]+$/, // text-handling.keyboard.ts
+  /^preview:(schedule|cancel|back|textpos|spoilerall|spoilermenu):[^:]+$/, // preview-action.keyboard.ts
+  /^preview:spoiler:[^:]+:\d+$/, // preview-action.keyboard.ts spoiler menu
+];
+
+// The owner may act on any session (handed-off proposals stay the proposer's); anyone else
+// only on their own.
+export function isOwnSessionOrOwner(session: { userId: number }, fromId: number | undefined, ownerId: number): boolean {
+  return fromId !== undefined && (fromId === ownerId || session.userId === fromId);
+}
+
+export function isNonOwnerCallback(data: string | undefined): boolean {
+  return !!data && NON_OWNER_CALLBACK_PATTERNS.some((p) => p.test(data));
+}
 
 export function normalizeNickname(name: string): string {
   return name.trim().toLowerCase();
