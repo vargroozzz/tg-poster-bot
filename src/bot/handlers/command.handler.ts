@@ -28,8 +28,7 @@ import {
 import { parseForwardInfo } from '../../utils/message-parser.js';
 import { escapeHtml } from '../../utils/entities-to-html.js';
 import { createQueueChannelSelectKeyboard } from '../keyboards/queue-channel-select.keyboard.js';
-import { getSleepWindow } from '../../utils/sleep-window.js';
-import { createSleepStatusKeyboard } from '../keyboards/sleep.keyboard.js';
+import { replyWithSleepSettings } from '../sleep-dial.js';
 import { getPostInterval } from '../../utils/post-interval.js';
 import { createChannelIntervalListKeyboard } from '../keyboards/interval.keyboard.js';
 import { ScheduledPostRepository } from '../../database/repositories/scheduled-post.repository.js';
@@ -602,19 +601,7 @@ bot.command('queue', async (ctx: Context) => {
 
 bot.command('sleep', async (ctx: Context) => {
   try {
-    const sleepWindow = await getSleepWindow();
-    const enabled = sleepWindow !== null;
-
-    let text: string;
-    if (enabled) {
-      const startStr = sleepWindow.startHour.toString().padStart(2, '0');
-      const endStr = sleepWindow.endHour.toString().padStart(2, '0');
-      text = `Sleep hours: ${startStr}:00 – ${endStr}:00 ✅\nPosts scheduled during this window will be pushed to after ${endStr}:00.`;
-    } else {
-      text = 'Sleep hours: disabled';
-    }
-
-    await ctx.reply(text, { reply_markup: createSleepStatusKeyboard(enabled) });
+    await replyWithSleepSettings(ctx);
   } catch (error) {
     logger.error('Error in /sleep command:', error);
     await ctx.reply('Error loading sleep settings. Please try again.');

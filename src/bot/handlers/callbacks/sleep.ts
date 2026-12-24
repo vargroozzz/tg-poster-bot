@@ -1,58 +1,41 @@
 // src/bot/handlers/callbacks/sleep.ts
 import { Context } from 'grammy';
 import { bot } from '../../bot.js';
+import { logger } from '../../../utils/logger.js';
 import { ErrorMessages } from '../../../shared/constants/error-messages.js';
-import { BotSettings } from '../../../database/models/bot-settings.model.js';
-import { getSleepWindow } from '../../../utils/sleep-window.js';
+import {
+  getSleepWindow,
+  isValidSleepWindow,
+  saveSleepSettings,
+  sleepStatusText,
+} from '../../../utils/sleep-window.js';
+import { handleSleepDialQuery, replyWithSleepButtons } from '../../sleep-dial.js';
 import {
   createSleepStatusKeyboard,
   createHourPickerKeyboard,
   createSleepConfirmKeyboard,
+  SLEEP_BUTTONS,
 } from '../../keyboards/sleep.keyboard.js';
 
 async function showSleepStatus(ctx: Context): Promise<void> {
   const sleepWindow = await getSleepWindow();
-  const enabled = sleepWindow !== null;
-
-  const text = enabled
-    ? `Sleep hours: ${String(sleepWindow.startHour).padStart(2, '0')}:00 – ${String(sleepWindow.endHour).padStart(2, '0')}:00 ✅\nPosts scheduled during this window will be pushed to after ${String(sleepWindow.endHour).padStart(2, '0')}:00.`
-    : 'Sleep hours: disabled';
-
-  await ctx.editMessageText(text, { reply_markup: createSleepStatusKeyboard(enabled) });
-}
-
-async function saveSleepSettings(
-  enabled: boolean,
-  startHour?: number,
-  endHour?: number
-): Promise<void> {
-  const baseOp = BotSettings.findOneAndUpdate(
-    { key: 'sleep_enabled' },
-    { key: 'sleep_enabled', value: String(enabled), updatedAt: new Date() },
-    { upsert: true }
-  );
-
-  const ops =
-    startHour !== undefined && endHour !== undefined
-      ? [
-          baseOp,
-          BotSettings.findOneAndUpdate(
-            { key: 'sleep_start' },
-            { key: 'sleep_start', value: String(startHour), updatedAt: new Date() },
-            { upsert: true }
-          ),
-          BotSettings.findOneAndUpdate(
-            { key: 'sleep_end' },
-            { key: 'sleep_end', value: String(endHour), updatedAt: new Date() },
-            { upsert: true }
-          ),
-        ]
-      : [baseOp];
-
-  await Promise.all(ops);
+  await ctx.editMessageText(sleepStatusText(sleepWindow), {
+    reply_markup: createSleepStatusKeyboard(sleepWindow !== null),
+  });
 }
 
 export function registerSleep(): void {
+  bot.on('widget_query', handleSleepDialQuery);
+
+  bot.callbackQuery(SLEEP_BUTTONS, async (ctx: Context) => {
+    try {
+      await ctx.answerCallbackQuery().catch(() => {});
+      await replyWithSleepButtons(ctx, await getSleepWindow());
+    } catch (error) {
+      logger.error('Error in sleep:buttons callback:', error);
+      await ctx.reply('Error loading sleep settings. Please try again.');
+    }
+  });
 
   bot.callbackQuery('sleep:enable', async (ctx: Context) => {
     try {
@@ -79,7 +62,7 @@ export function registerSleep(): void {
   bot.callbackQuery('sleep:disable', async (ctx: Context) => {
     try {
       await ctx.answerCallbackQuery().catch(() => {});
-      await saveSleepSettings(false);
+      await saveSleepSettings(null);
       await showSleepStatus(ctx);
     } catch (error) {
       await ErrorMessages.catchAndReply(ctx, error, 'Error disabling sleep hours. Please try again.', 'sleep:disable callback');
@@ -104,7 +87,7 @@ export function registerSleep(): void {
       const startHour = parseInt(m[1], 10);
       const endHour = parseInt(m[2], 10);
 
-      if (endHour <= startHour) {
+      if (!isValidSleepWindow({ startHour, endHour })) {
         await ctx.answerCallbackQuery({ text: 'End hour must be after start hour', show_alert: true });
         return;
       }
@@ -126,7 +109,7 @@ export function registerSleep(): void {
       const endHour = parseInt(m[2], 10);
 
       await ctx.answerCallbackQuery().catch(() => {});
-      await saveSleepSettings(true, startHour, endHour);
+      await saveSleepSettings({ startHour, endHour });
       await showSleepStatus(ctx);
     } catch (error) {
       await ErrorMessages.catchAndReply(ctx, error, 'Error saving sleep settings. Please try again.', 'sleep:confirm callback');

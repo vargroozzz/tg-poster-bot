@@ -1,5 +1,10 @@
 import { InlineKeyboard } from 'grammy';
 
+export const SLEEP_BUTTONS = 'sleep:buttons';
+
+/** Under the dial, for apps that can't show widgets. */
+export const createSleepDialKeyboard = (): InlineKeyboard => new InlineKeyboard().text('Use buttons', SLEEP_BUTTONS);
+
 export function createSleepStatusKeyboard(enabled: boolean): InlineKeyboard {
   if (enabled) {
     return new InlineKeyboard()

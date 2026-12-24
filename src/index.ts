@@ -66,7 +66,11 @@ async function main() {
 
     if (webhookUrl) {
       logger.info(`Setting up webhook at ${webhookUrl}${webhookPath}`);
-      await bot.api.setWebhook(`${webhookUrl}${webhookPath}`, { secret_token: webhookSecret(config.botToken) });
+      await bot.api.setWebhook(`${webhookUrl}${webhookPath}`, {
+        secret_token: webhookSecret(config.botToken),
+        // Empty means Telegram's defaults, widget_query included; omitted would keep whatever was set before.
+        allowed_updates: [],
+      });
     } else {
       logger.warn('No WEBHOOK_URL provided, using long polling (not recommended for production)');
     }

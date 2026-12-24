@@ -4,7 +4,7 @@ import { parseCommandName, NON_OWNER_COMMANDS, isNonOwnerCallback } from '../cor
 
 // Auth middleware. The owner may do anything. Non-owners (proposers) may send content to
 // propose, use only the allowlisted commands and tap only the proposal-flow callbacks;
-// every other command and callback is owner-only.
+// every other command and callback, and every widget query, is owner-only.
 export function createAuthGate(ownerId: number) {
   return async (ctx: Context, next: NextFunction): Promise<void> => {
     if (!ctx.from) {
@@ -29,6 +29,13 @@ export function createAuthGate(ownerId: number) {
           `Unauthorized callback from user ${ctx.from.id} refused (chat ${callback.message?.chat.id}, message ${callback.message?.message_id})`
         );
         await ctx.answerCallbackQuery({ text: '⛔️ Not authorized.' }).catch(() => {});
+        return;
+      }
+
+      // Every widget is the owner's.
+      if (ctx.widgetQuery) {
+        logger.warn(`Unauthorized widget query from user ${ctx.from.id} refused`);
+        await ctx.answerWidgetQuery({ data: JSON.stringify({ error: '⛔️ Not authorized.' }) }).catch(() => {});
         return;
       }
     }
