@@ -14,15 +14,17 @@ vi.mock('../bot.js', () => ({ bot: new Bot('123:test', { botInfo: { id: 1, is_bo
 
 const { bot } = await import('../bot.js');
 const { registerSleep } = await import('../handlers/callbacks/sleep.js');
-const { SAVE_TIMEOUT_MS, parseSleepDialRequest, replyWithSleepSettings } = await import('../sleep-dial.js');
+const { ANSWER_TIMEOUT_MS, DB_TIMEOUT_MS, parseSleepDialRequest, replyWithSleepSettings } = await import('../sleep-dial.js');
 const { SLEEP_DIAL_HTML } = await import('../sleep-dial.page.js');
 const { saveSleepSettings } = await import('../../utils/sleep-window.js');
 
 type Payload = Record<string, unknown>;
 const calls: Array<{ method: string; payload: Payload }> = [];
 const refused = new Set<string>();
+let slowEdit: Promise<void> | undefined;
 bot.api.config.use(async (_prev, method, payload) => {
   calls.push({ method, payload: payload as Payload });
+  if (method === 'editMessageCaption') await slowEdit;
   return refused.has(method)
     ? { ok: false, error_code: 400, description: `Bad Request: ${method} refused` }
     : ({ ok: true, result: true } as never);
@@ -48,6 +50,7 @@ const INVALID = ['save:9:1', 'save:5:5', 'save:22:6', 'save:0:24', 'save:1:99', 
 beforeEach(() => {
   calls.length = 0;
   refused.clear();
+  slowEdit = undefined;
   findOneAndUpdate.mockReset().mockResolvedValue(null);
   store({});
 });
@@ -72,9 +75,11 @@ describe('sleep dial: requests', () => {
   });
 
   it('saves a window, answers with it and updates the message', async () => {
+    store({ sleep_enabled: 'true', sleep_start: '2', sleep_end: '8' });
     await bot.handleUpdate(query('save:2:8'));
     expect(savedSettings()).toEqual({ sleep_enabled: 'true', sleep_start: '2', sleep_end: '8' });
     expect(answers()).toEqual([{ window: { startHour: 2, endHour: 8 } }]);
+    await vi.waitFor(() => expect(sent('editMessageCaption')).toHaveLength(1));
     expect(sent('editMessageWidgetData')).toEqual([
       expect.objectContaining({ chat_id: OWNER_ID, message_id: 7, chat_data: '{"startHour":2,"endHour":8}' }),
     ]);
@@ -85,7 +90,29 @@ describe('sleep dial: requests', () => {
     await bot.handleUpdate(query('off'));
     expect(savedSettings()).toEqual({ sleep_enabled: 'false' });
     expect(answers()).toEqual([{ window: null }]);
-    expect(sent('editMessageWidgetData')[0]).toMatchObject({ chat_data: 'null' });
+    await vi.waitFor(() => expect(sent('editMessageWidgetData')[0]).toMatchObject({ chat_data: 'null' }));
+  });
+
+  it('reads the stored window without saving', async () => {
+    store({ sleep_enabled: 'true', sleep_start: '3', sleep_end: '10' });
+    await bot.handleUpdate(query('get'));
+    expect(answers()).toEqual([{ window: { startHour: 3, endHour: 10 } }]);
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(sent('editMessageCaption')).toHaveLength(1));
+  });
+
+  it('a slow edit neither holds the handler nor lands after a newer one', async () => {
+    let release = (): void => {};
+    slowEdit = new Promise((resolve) => { release = resolve; });
+    store({ sleep_enabled: 'true', sleep_start: '1', sleep_end: '9' });
+    await bot.handleUpdate(query('save:1:9'));
+    await vi.waitFor(() => expect(sent('editMessageCaption')).toHaveLength(1));
+    store({ sleep_enabled: 'false' });
+    await bot.handleUpdate(query('off'));
+    expect(answers()).toHaveLength(2);
+    expect(sent('editMessageCaption')).toHaveLength(1);
+    release();
+    await vi.waitFor(() => expect(sent('editMessageWidgetData').map((edit) => edit.chat_data)).toEqual(['{"startHour":1,"endHour":9}', 'null']));
   });
 });
 
@@ -101,19 +128,20 @@ describe('sleep dial: every query is answered', () => {
     vi.useFakeTimers();
     findOneAndUpdate.mockReturnValue(new Promise(() => {}));
     const handled = bot.handleUpdate(query('save:1:9'));
-    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(DB_TIMEOUT_MS);
     await handled;
-    expect(SAVE_TIMEOUT_MS).toBeLessThan(10_000);
+    expect(DB_TIMEOUT_MS + ANSWER_TIMEOUT_MS).toBeLessThan(10_000);
     expect(answers()).toEqual([{ error: expect.any(String) }]);
   });
 
   it('once, when updating the message fails', async () => {
     refused.add('editMessageWidgetData').add('editMessageCaption');
     await bot.handleUpdate(query('save:1:9'));
+    await vi.waitFor(() => expect(sent('editMessageCaption')).toHaveLength(1));
     expect(answers()).toEqual([{ window: { startHour: 1, endHour: 9 } }]);
   });
 
-  it.each(['save:1:9', 'off', 'anything'])('and refused to a non-owner: %s', async (data) => {
+  it.each(['get', 'save:1:9', 'off', 'anything'])('and refused to a non-owner: %s', async (data) => {
     await bot.handleUpdate(query(data, STRANGER_ID));
     expect(answers()).toEqual([{ error: '⛔️ Not authorized.' }]);
     expect(findOneAndUpdate).not.toHaveBeenCalled();

@@ -207,11 +207,11 @@ message kind, sent with `sendRichMessage`; captions can't hold them. The bot use
 `/sleep` sends the owner a widget: one HTML/JS page on a 24-hour dial. If Telegram refuses the widget, they get
 the button message instead; apps that can't draw widgets show only the caption, so **Use buttons** sits under it.
 
-- Tapping Save or Turn off sends a `widget_query` (`save:<start>:<end>` or `off`), which `handleSleepDialQuery`
-  validates, saves and always answers, then updates the widget's `chat_data` and caption.
+- The page sends a `widget_query`: `get` when it appears, `save:<start>:<end>` or `off` on a tap.
+  `handleSleepDialQuery` validates, saves and always answers, then updates `chat_data` and the caption in the background.
 - Limits: private chats only, no network in the page, page 32 KB (4 KB compressed), `chat_data` and answers 1 KB,
   a request 64 bytes, an answer within 15 s. Vertical drags scroll the chat, so hours are tapped.
-- A sent dial keeps the page and state it was sent with; `/sleep` sends a fresh one.
+- A sent dial keeps the page it was sent with; `/sleep` sends the current one.
 - `setWebhook` passes `allowed_updates: []` (all default types): leaving it out keeps the previous list.
 - To try it: `/sleep` in the private chat with the bot, or `SLEEP_DIAL_HTML` in a headless browser with a stubbed
   `window.TelegramWidget` (`chatData`, `request`, `onEvent`, `HapticFeedback`).
