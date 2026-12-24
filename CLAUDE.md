@@ -202,6 +202,23 @@ message kind, sent with `sendRichMessage`; captions can't hold them. The bot use
 **Files:** `src/core/sending/rich.ts` (block conversion, HTML → rich blocks),
 `src/core/sending/media-sender.service.ts` (`sendsAsRich`, `richBlocksFor`, `sendAll`)
 
+### Sleep Dial (widget, Bot API 10.4+)
+
+`/sleep` sends the owner a widget: one HTML/JS page on a 24-hour dial. If Telegram refuses the widget, they get
+the button message instead; apps that can't draw widgets show only the caption, so **Use buttons** sits under it.
+
+- Tapping Save or Turn off sends a `widget_query` (`save:<start>:<end>` or `off`), which `handleSleepDialQuery`
+  validates, saves and always answers, then updates the widget's `chat_data` and caption.
+- Limits: private chats only, no network in the page, page 32 KB (4 KB compressed), `chat_data` and answers 1 KB,
+  a request 64 bytes, an answer within 15 s. Vertical drags scroll the chat, so hours are tapped.
+- A sent dial keeps the page and state it was sent with; `/sleep` sends a fresh one.
+- `setWebhook` passes `allowed_updates: []` (all default types): leaving it out keeps the previous list.
+- To try it: `/sleep` in the private chat with the bot, or `SLEEP_DIAL_HTML` in a headless browser with a stubbed
+  `window.TelegramWidget` (`chatData`, `request`, `onEvent`, `HapticFeedback`).
+
+**Files:** `src/bot/sleep-dial.page.ts` (the page), `src/bot/sleep-dial.ts` (sending, queries),
+`src/utils/sleep-window.ts` (validation, saving)
+
 ## Flow Diagrams
 
 ### Scheduling a message
@@ -255,6 +272,7 @@ waiting_parent → pending ⇄ publishing → posted
 - `src/bot/handlers/forward.handler.ts` - Incoming content: buffering, batches, post links, reply content
 - `src/bot/handlers/callbacks/` - Inline buttons: `scheduling`, `queue` (and edit), `reply`, `interval`, `sleep`
 - `src/bot/handlers/command.handler.ts` - All commands
+- `src/bot/sleep-dial.ts`, `src/bot/sleep-dial.page.ts` - The `/sleep` widget
 - `src/core/session/` - Sessions, state machine, `preview-route.ts` (what confirming a preview does)
 - `src/core/preview/` - Preview content and sending
 - `src/core/posting/` - `post-scheduler.service.ts` (slots), `post-publisher.service.ts` (publishes one post)

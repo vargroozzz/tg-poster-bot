@@ -143,7 +143,7 @@ Environment variables, deployment and troubleshooting: [docs/operations.md](docs
 
 ### Sleep Window
 
-- `/sleep` - View or configure quiet hours (posts won't be scheduled during this window)
+- `/sleep` - View or set quiet hours on a dial, or with buttons (posts won't be scheduled during this window)
 
 ### Custom Text Presets
 
