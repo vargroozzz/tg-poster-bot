@@ -12,6 +12,7 @@ import {
   createChannelIntervalPickerKeyboard,
 } from '../keyboards/interval.keyboard.js';
 import { createQueueChannelSelectKeyboard } from '../keyboards/queue-channel-select.keyboard.js';
+import { createQueueMapKeyboard } from '../keyboards/queue-map.keyboard.js';
 import {
   createHourPickerKeyboard,
   createSleepConfirmKeyboard,
@@ -86,6 +87,7 @@ const ownerCallbacks = [
     createNicknameSelectKeyboard([{ userId: 1, nickname: 'a' }]),
     createReplySlotKeyboard(ID),
     createExternalReplyDecisionKeyboard(ID),
+    createQueueMapKeyboard(),
     createSleepDialKeyboard(),
     createSleepStatusKeyboard(true),
     createSleepStatusKeyboard(false),

@@ -23,6 +23,11 @@ export const PARENT_DROPPED = 'The post it replied to failed and was deleted';
 export const STALE_CLAIM_ERROR =
   'Publishing was interrupted (restart or crash) — the post may or may not have gone out; check the channel before rescheduling';
 
+/** What the queue map needs of a post. */
+export type PostOutline = Pick<IScheduledPost, 'scheduledTime' | 'sameSlot' | 'status'> & {
+  _id: mongoose.Types.ObjectId;
+};
+
 /**
  * Repository for scheduled posts
  * Provides specialized queries for post scheduling and publishing
@@ -317,6 +322,20 @@ export class ScheduledPostRepository extends BaseRepository<IScheduledPost> {
    */
   async countPendingByChannel(channelId: string): Promise<number> {
     return await this.count({ targetChannelId: channelId, status: { $in: QUEUED_STATUSES } });
+  }
+
+  /**
+   * Every post still in a channel's queue, the one being published too, as outlines in
+   * publishing order: a same-slot reply comes right after the post whose slot it shares.
+   */
+  async findQueueOutline(channelId: string): Promise<PostOutline[]> {
+    return await this.model
+      .find(
+        { targetChannelId: channelId, status: { $in: SLOT_HOLDING_STATUSES } },
+        { scheduledTime: 1, sameSlot: 1, status: 1 }
+      )
+      .sort({ scheduledTime: 1, sameSlot: 1, createdAt: 1 })
+      .lean<PostOutline[]>();
   }
 
   /**

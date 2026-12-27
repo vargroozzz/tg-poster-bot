@@ -14,7 +14,8 @@ vi.mock('../bot.js', () => ({ bot: new Bot('123:test', { botInfo: { id: 1, is_bo
 
 const { bot } = await import('../bot.js');
 const { registerSleep } = await import('../handlers/callbacks/sleep.js');
-const { ANSWER_TIMEOUT_MS, DB_TIMEOUT_MS, parseSleepDialRequest, replyWithSleepSettings } = await import('../sleep-dial.js');
+const { ANSWER_TIMEOUT_MS, DB_TIMEOUT_MS } = await import('../widget-query.js');
+const { parseSleepDialRequest, replyWithSleepSettings } = await import('../sleep-dial.js');
 const { SLEEP_DIAL_HTML } = await import('../sleep-dial.page.js');
 const { saveSleepSettings } = await import('../../utils/sleep-window.js');
 

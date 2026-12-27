@@ -4,7 +4,8 @@ export interface QueuePreviewState {
   previewMessageIds: number[];
   postId: string;
   controlMessageId: number;
-  queueMessageId: number;
+  /** The queue list it was opened from; none when opened from the queue map. */
+  queueMessageId?: number;
   channelId: string;
   page: number;
 }

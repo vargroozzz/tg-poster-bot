@@ -6,6 +6,7 @@ import { ErrorMessages } from '../../../shared/constants/error-messages.js';
 import { EDIT_POST_PATTERN, editStepPattern } from '../../../shared/constants/edit-callbacks.js';
 import {
   QUEUE_BACK,
+  QUEUE_LIST,
   QUEUE_DELETE_PATTERN,
   DELETE_CANCEL,
   DELETE_WITH_REPLIES,
@@ -14,6 +15,7 @@ import {
   createDeleteRepliesKeyboard,
   createQueuePreviewActionKeyboard,
 } from '../../keyboards/queue-preview-action.keyboard.js';
+import { handleQueueMapQuery, isQueueMapQuery, replyWithQueueList } from '../../queue-map.js';
 import { logger } from '../../../utils/logger.js';
 import { SessionState } from '../../../shared/constants/flow-states.js';
 import { ScheduledPostRepository } from '../../../database/repositories/scheduled-post.repository.js';
@@ -174,6 +176,18 @@ async function showEditNicknameStep(ctx: Context, sessionId: string): Promise<vo
 }
 
 export function registerQueue(): void {
+  bot.on('widget_query', (ctx, next) => (isQueueMapQuery(ctx) ? handleQueueMapQuery(ctx) : next()));
+
+  // queue:list — the queue as a list, from the button under the map
+  bot.callbackQuery(QUEUE_LIST, async (ctx: Context) => {
+    try {
+      await ctx.answerCallbackQuery().catch(() => {});
+      await replyWithQueueList(ctx);
+    } catch (error) {
+      logger.error('Error in queue:list callback:', error);
+      await ctx.reply('❌ Error loading queue. Please try again.');
+    }
+  });
 
   // ── Queue browsing callbacks ──────────────────────────────────────────────────
 
@@ -308,8 +322,9 @@ export function registerQueue(): void {
         if (notes.length > 0) await ctx.reply(notes.join('\n'));
       }
 
-      // Refresh the queue list message (even if post was already gone, to show current state)
-      if (state) await renderQueuePage(ctx, state.channelId, state.page, state.queueMessageId);
+      // Refresh the queue list message (even if post was already gone, to show current state).
+      // A preview opened from the queue map has none: the map refreshes itself.
+      if (state?.queueMessageId) await renderQueuePage(ctx, state.channelId, state.page, state.queueMessageId);
     } catch (error) {
       await ErrorMessages.catchAndReply(ctx, error, '❌ Error deleting post.', 'queue:del callback');
     }

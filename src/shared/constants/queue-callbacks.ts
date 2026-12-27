@@ -19,3 +19,6 @@ export const QUEUE_DELETE_PATTERN = new RegExp(
 
 /** Callback data for ⬅ Back to queue on the queue preview. */
 export const QUEUE_BACK = 'queue:back';
+
+/** Callback data for the button under the queue map: the queue as a list, in a new message. */
+export const QUEUE_LIST = 'queue:list';

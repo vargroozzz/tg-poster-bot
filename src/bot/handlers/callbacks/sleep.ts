@@ -9,6 +9,7 @@ import {
   saveSleepSettings,
   sleepStatusText,
 } from '../../../utils/sleep-window.js';
+import { isQueueMapQuery } from '../../queue-map.js';
 import { handleSleepDialQuery, replyWithSleepButtons } from '../../sleep-dial.js';
 import {
   createSleepStatusKeyboard,
@@ -25,7 +26,8 @@ async function showSleepStatus(ctx: Context): Promise<void> {
 }
 
 export function registerSleep(): void {
-  bot.on('widget_query', handleSleepDialQuery);
+  // Everything but the queue map's requests: dials already in the chat send theirs without a prefix.
+  bot.on('widget_query', (ctx, next) => (isQueueMapQuery(ctx) ? next() : handleSleepDialQuery(ctx)));
 
   bot.callbackQuery(SLEEP_BUTTONS, async (ctx: Context) => {
     try {
