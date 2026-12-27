@@ -10,8 +10,8 @@ export const QUEUE_MAP_HTML = `<style>
 .nav{display:flex;gap:6px;margin-bottom:6px;align-items:center}
 .nav button{width:44px;height:36px;padding:0}
 .nav b{flex:1;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#grid{display:grid;gap:3px;grid-template-columns:repeat(6,1fr)}
-#grid.q{grid-template-columns:repeat(8,1fr)}
+#grid{display:grid;gap:3px;grid-template-columns:repeat(6,minmax(0,1fr))}
+#grid.q{grid-template-columns:repeat(8,minmax(0,1fr))}
 #grid.old{opacity:.4}
 #grid div{box-sizing:border-box;height:40px;border-radius:6px;border:1px solid transparent;font-size:12px;line-height:1.15;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--tg-theme-hint-color)}
 #grid.q div{height:32px;font-size:11px}

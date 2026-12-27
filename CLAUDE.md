@@ -219,6 +219,22 @@ the button message instead; apps that can't draw widgets show only the caption, 
 **Files:** `src/bot/sleep-dial.page.ts` (the page), `src/bot/sleep-dial.ts` (sending, queries),
 `src/utils/sleep-window.ts` (validation, saving)
 
+### Queue Map (widget)
+
+`/queue` sends the owner a widget: one channel and one day, a cell per slot (filled, empty, asleep). If it can't be
+built or sent, they get the channel list instead; **Use the list** under the map opens the same list.
+
+- The page sends `map:day:<channel>:<yyyymmdd>` when it appears and every 15 s while on screen, and
+  `map:open:<channel>:<epoch minute>:<tag>` on a tap: the post's preview arrives as a normal message.
+- `buildQueueMap` makes the view, which must fit in 1 KB with 100 full cells (15-minute slots on the 25-hour
+  October day). So a cell has one character, plus a 4-character tag of its post's id if it's filled.
+- Cells get finer than the channel's interval when posts sit off its grid. A same-slot reply is counted in its
+  parent's cell, or outlined when the parent is in another channel.
+- Both widgets' handlers get every `widget_query` and pass on what isn't theirs: the map's start with `map:`.
+
+**Files:** `src/bot/queue-map.page.ts` (the page), `src/bot/queue-map.ts` (sending, queries),
+`src/core/queue/queue-map.ts` (the view), `src/bot/widget-query.ts` (answering in time, shared with the dial)
+
 ## Flow Diagrams
 
 ### Scheduling a message
@@ -273,6 +289,7 @@ waiting_parent → pending ⇄ publishing → posted
 - `src/bot/handlers/callbacks/` - Inline buttons: `scheduling`, `queue` (and edit), `reply`, `interval`, `sleep`
 - `src/bot/handlers/command.handler.ts` - All commands
 - `src/bot/sleep-dial.ts`, `src/bot/sleep-dial.page.ts` - The `/sleep` widget
+- `src/bot/queue-map.ts`, `src/bot/queue-map.page.ts` - The `/queue` widget
 - `src/core/session/` - Sessions, state machine, `preview-route.ts` (what confirming a preview does)
 - `src/core/preview/` - Preview content and sending
 - `src/core/posting/` - `post-scheduler.service.ts` (slots), `post-publisher.service.ts` (publishes one post)

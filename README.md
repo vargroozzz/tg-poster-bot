@@ -12,7 +12,7 @@ A Telegram bot that helps schedule channel posts with automatic attribution. For
 - ✨ **Smart Attribution** - Automatically adds custom nicknames or channel links to transformed posts
 - 👤 **Custom User Nicknames** - Set friendly names for users (e.g., "My Best Friend" instead of @username)
 - 💾 **Custom Text Presets** - Save reusable text snippets and apply them quickly
-- 📋 **Queue Management** - View and manage the post queue per channel (`/queue`)
+- 📋 **Queue Management** - See the queue as a map of slots by channel and day, or as a list, and manage it (`/queue`)
 - 🌙 **Sleep Window** - Suppress scheduling during configured quiet hours (`/sleep`)
 - 👁 **Preview Before Scheduling** - See the transformed post before committing
 - 🟢 **Green List** - Auto-forward posts from trusted channels without prompting
@@ -136,7 +136,7 @@ Environment variables, deployment and troubleshooting: [docs/operations.md](docs
 ### Schedule / Queue
 
 - `/status` - Show pending scheduled posts (count and next 5)
-- `/queue` - View and manage post queue per channel
+- `/queue` - Map of the posting slots by channel and day; tap a filled one for its post, or use the list
 - `/failed` - Requeue or delete posts that failed to publish
 - `/interval` - Set a channel's post interval (15, 30 or 60 minutes)
 - Send a post's link (`t.me/<username>/<id>` or `t.me/c/<id>/<id>`) - Reply to a post already published in your channel
