@@ -94,7 +94,8 @@ function send() {
 }
 // Off screen it stays quiet; "activated" starts it again.
 const refresh = () => { if (W.isActive !== false) send(); };
-const go = (c, d) => { want = { c, d }; note = ''; bad = false; W.HapticFeedback.selectionChanged(); draw(); send(); };
+// A tap still waiting to go out belongs to the day being left.
+const go = (c, d) => { want = { c, d }; tapped = ''; note = ''; bad = false; W.HapticFeedback.selectionChanged(); draw(); send(); };
 
 $('cp').onclick = () => go(view.p, want.d);
 $('cn').onclick = () => go(view.n, want.d);
@@ -102,7 +103,8 @@ $('dp').onclick = () => go(want.c, move(want.d, -1));
 $('dn').onclick = () => go(want.c, move(want.d, 1));
 $('grid').onclick = (event) => {
   const i = event.target.getAttribute('data-i');
-  if (!tags[i] || tapped || !settled()) return;
+  // Waiting out the rate limit, a new tap goes out at once: Telegram limits only requests made without one.
+  if (!tags[i] || (busy && tapped) || !settled()) return;
   tapped = 'map:open:' + view.c + ':' + (view.m + i * view.s) + ':' + tags[i];
   note = ''; bad = false;
   W.HapticFeedback.selectionChanged();
